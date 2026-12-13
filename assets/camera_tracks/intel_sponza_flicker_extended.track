@@ -1,0 +1,11 @@
+# Temporal-consistency sequence at the sculpture (--scene-profile intel-sponza-study), extended
+# by a retreat. The first 480 frames are those of intel_sponza_flicker_study.track.
+# Format: px py pz  tx ty tz  frames [easing]  (eye position, look-at target, segment length)
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533     0
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533    60 linear
+6.7733636 1.5138000 0.7653365    5.1890707 1.1964844 -0.4194533   180 sine
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533   180 sine
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533    60 linear
+# 6 s retreat of 4 m along +X at constant height, then a 4 s hold (1080 frames in total).
+10.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533   360 sine
+10.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533   240 linear

@@ -1,0 +1,48 @@
+Title:   Pixel-wise Viewpoint Warping for Stereo View Synthesis
+Authors: Kexuan Zhang, Markus Billeter, Gordon D. Love, Rafael Kuffner dos Anjos
+Venue:   IEEE Transactions on Visualization and Computer Graphics
+OS:      Windows 11 (x64)
+
+Hardware
+  A Vulkan-capable GPU with geometry shader support. The published measurements were taken on
+  an NVIDIA RTX 4080 SUPER with an Intel Core i7-14700.
+
+Installation (from a clean Windows 11 installation, in PowerShell)
+  1. Visual Studio 2022 Build Tools with the C++ workload:
+       winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"
+  2. xmake and git:
+       winget install xmake
+       winget install Git.Git
+  3. Open a new PowerShell window, clone the repository and build:
+       git clone --branch tvcg-2026 https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public.git C:\pvw
+       cd C:\pvw
+       powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+     xmake downloads and builds all library dependencies during the first configuration.
+
+Data
+       powershell -ExecutionPolicy Bypass -File scripts\fetch_assets.ps1
+  The script downloads the scenes (about 2.6 GB) from the release page of the repository,
+  verifies their SHA-256 checksums and extracts them to C:\pvw\assets\models\. The scenes are
+  glTF exports of Sponza 2022 and its cypress tree add-on (Intel Sample Library, CC BY 4.0) and
+  of Ehrengrab Johannes Benk (noe-3d.at, CC0 1.0); the licenses are included.
+
+Replicating a result
+       powershell -ExecutionPolicy Bypass -File scripts\reproduce_quality_table.ps1
+  The script reproduces the full-image columns of supplementary Table 3 for the first Sculpture
+  viewpoint (the row "Ours" is also the full method of supplementary Table 2). It renders the
+  target eye directly and synthesizes it with graphics-based (mesh) warping, 2x2 depth
+  splatting, single-layer iterative depth warping and the proposed method, saves the five
+  images to results\ as BMP files, and writes results\quality_table.csv (comma-separated text,
+  one row per method). It takes about three minutes.
+
+  The first run on a machine takes about a minute and a half longer: the application compresses
+  the scene textures once and stores them (about 2 GB) in %LOCALAPPDATA%\vrf. Its window shows
+  "Loading scene" with the progress during that time; later runs load in about ten seconds.
+
+  Expected output (PSNR in dB / FLIP; published values in parentheses):
+       Mesh-based warping              37.357 (37.334)   0.0190 (0.01862)
+       2x2 depth splatting             33.961 (33.886)   0.0215 (0.02125)
+       Iterative depth (single layer)  37.104 (37.009)   0.0188 (0.01878)
+       Ours                            37.671 (37.686)   0.0182 (0.01819)
+  The SSIM column is computed by the application and is not comparable with the published
+  SSIM values, which were computed from the saved images.

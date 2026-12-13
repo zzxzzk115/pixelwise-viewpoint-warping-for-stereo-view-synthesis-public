@@ -1,0 +1,109 @@
+name: Release
+
+# Builds standalone packages of the renderer: the executable with the cooked shader library, the
+# camera tracks and the lookup textures next to it. The scenes are not included; the program
+# downloads them on first use. A tag v* publishes the packages as a GitHub release; a manual run
+# only uploads them as workflow artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: windows-x64
+          - os: ubuntu-latest
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable long paths in git (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
+      - name: Install Linux dependencies (windowing)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            xorg-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
+
+      - name: Setup MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: 14.44
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+          actions-cache-folder: ".xmake-cache"
+
+      - name: Configure
+        run: >-
+          xmake f -y -m release --pvw_bundle_assets=y
+          ${{ runner.os == 'Windows' && '-p windows -a x64 --vs_toolset=14.44' || '' }}
+
+      - name: Build
+        run: git config --global pull.rebase false && xmake repo -u && xmake build -y pvw
+
+      - name: Assemble package
+        shell: bash
+        run: |
+          package="pvw-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}-${{ matrix.name }}"
+          bin=$(find build -type d -path '*/release/pvw' | head -n 1)
+          mkdir -p "dist/$package"
+          cp -r "$bin/assets" "dist/$package/"
+          cp "$bin"/pvw* "dist/$package/"
+          rm -f "dist/$package"/*.pdb
+          cp README.md LICENSE "dist/$package/"
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$package.zip" "$package" > /dev/null
+          else
+            tar -czf "$package.tar.gz" "$package"
+          fi
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pvw-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "${{ github.ref_name }}" dist/*
+          --repo "${{ github.repository }}"
+          --title "${{ github.ref_name }}"
+          --generate-notes

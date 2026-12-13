@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Checks the C++ sources under source/ against the root .clang-format. The version is pinned
+  # because the output of clang-format differs between releases.
+  format:
+    name: clang-format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-format 20.1.0
+        run: pip install clang-format==20.1.0
+
+      - name: Check formatting
+        run: |
+          git ls-files source | grep -E '\.(cpp|cc|h|hpp)$' | xargs clang-format --dry-run --Werror
+
+  # Builds the renderer and cooks the shader library. The program is not run: it needs a GPU and
+  # the scenes, which are not part of the repository. Windows and Linux build the Vulkan backend
+  # with the headers and loader from the package manager; macOS builds the Metal backend.
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The package repository contains paths longer than the Windows default limit of 260
+      # characters once it is cloned below the workspace directory.
+      - name: Enable long paths in git (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
+      - name: Install Linux dependencies (windowing)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            xorg-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
+
+      # Toolset 14.44 matches a prebuilt tier of the shader system package and provides the
+      # C++23 library features the sources use.
+      - name: Setup MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: 14.44
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+          actions-cache-folder: ".xmake-cache"
+          build-cache: true
+
+      - name: Configure
+        run: >-
+          xmake f -y -m release
+          ${{ runner.os == 'Windows' && '-p windows -a x64 --vs_toolset=14.44' || '' }}
+          --policies=build.ccache:y
+
+      - name: Build
+        run: git config --global pull.rebase false && xmake repo -u && xmake build -vD -y pvw
+
+      - name: Show install error log
+        if: failure()
+        shell: bash
+        run: |
+          find "$HOME/.xmake" -name install.txt -exec echo "==== {} ====" \; -exec cat {} \; || true

@@ -1,0 +1,32 @@
+# Build output and xmake cache
+.xmake/
+build/
+
+# Editor folders and generated IDE projects
+.vscode/
+.idea/
+.vs/
+vs20*/
+vsxmake*/
+
+# clangd configuration, written by xmake at configure time
+.clangd
+
+# Log files
+*.log
+
+# Cooked shader library, rebuilt by "xmake build pvw"
+/assets/shaders/*.vshlib
+
+# Asset cache
+*.vrfcache
+
+# Scenes, downloaded separately (see README.md)
+assets/models/
+assets/textures/environment/
+
+# Window layout written by the application
+imgui.ini
+
+# Output of scripts/reproduce_quality_table.ps1
+results/

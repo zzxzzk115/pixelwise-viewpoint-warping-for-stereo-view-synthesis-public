@@ -1,0 +1,9 @@
+# Intel Sponza hall walk: starts in front of the cypress, retreats down the hall while turning
+# toward the sculpture, and ends on the default viewpoint of the debug mode. The path keeps at
+# least 0.5 m clearance from the sculpture.
+# Format: px py pz  tx ty tz  frames [easing]  (eye position, look-at target, segment length)
+-1.000 1.500  1.200   -4.90 1.60  0.00     0
+ 1.200 1.480  1.150   -1.00 1.35 -0.20   180 smoothstep
+ 4.800 1.450  1.600    3.98 1.21 -0.58   180 sine
+ 6.400 1.410  1.350    3.98 1.21 -0.58   120 smoothstep
+ 6.885 1.394  0.155    3.98 1.21 -0.58   120 smoothstep

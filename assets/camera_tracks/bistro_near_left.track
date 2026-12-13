@@ -1,0 +1,10 @@
+# Bistro balcony at railing height: approach to and retreat from a near occluder.
+# 60 fps: 1 s far hold, 4 s approach, 2 s near hold, 2 s retreat, 1 s far hold.
+# Left-eye path; see also bistro_near_center and bistro_near_truth.
+# Format: px py pz  tx ty tz  frames [easing]  (eye position, look-at target, segment length)
+-6.5229810 15.5000000 9.4770190 -5.8158742 15.5000000 8.7699122 0 linear
+-6.5229810 15.5000000 9.4770190 -5.8158742 15.5000000 8.7699122 60 linear
+-5.8729810 15.5000000 8.8270190 -5.1658742 15.5000000 8.1199122 240 sine
+-5.8729810 15.5000000 8.8270190 -5.1658742 15.5000000 8.1199122 120 linear
+-6.5229810 15.5000000 9.4770190 -5.8158742 15.5000000 8.7699122 120 sine
+-6.5229810 15.5000000 9.4770190 -5.8158742 15.5000000 8.7699122 60 linear
