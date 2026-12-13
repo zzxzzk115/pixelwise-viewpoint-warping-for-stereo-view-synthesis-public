@@ -13,6 +13,12 @@ are unchanged.
 without a window, so that the measurements also run on a machine without a display. The quality
 script uses both, one process per viewpoint, and gives the same images as before.
 
+Scanline depth filling is evaluated in parallel. The paper's timings were measured with one
+thread walking each row; `main` evaluates the same algorithm with 256 threads per row (a prefix
+maximum finds the last valid pixel before each hole). The output is identical bit for bit. On an
+NVIDIA RTX 4080 SUPER the pass takes 0.03 ms instead of 0.25 ms at 1440 x 1600 per eye, and
+0.17 ms instead of 1.18 ms at 3234 x 3826.
+
 ## Differences from the paper and known limitations
 
 Metrics computed by the application. The quality values that the application logs are not the

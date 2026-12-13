@@ -225,7 +225,7 @@ namespace pvw
                 builder.read(warpBlock, shaderVar(*cs, "u_Warp"));
                 data.payload = builder.write(holeDepthPayload, shaderVar(*cs, "s_HoleDepth"));
             },
-            [this, warpedExtent, cs = *cs](const Data&, FrameGraphPassResources&, void* ctx) {
+            [this, warpedExtent](const Data&, FrameGraphPassResources&, void* ctx) {
                 auto&       rc       = *static_cast<vrf::fg::RenderContext*>(ctx);
                 const auto& pipeline = getPipeline(PipelineDesc {});
                 if (!pipeline)
@@ -234,8 +234,8 @@ namespace pvw
 
                 const glm::ivec2 size {warpedExtent.width, warpedExtent.height};
                 rc.device.Core().CmdSetConstants(rc.cmd, 0, &size, sizeof(size));
-                // One thread per scanline: the dispatch is one-dimensional over the target height.
-                const VriDispatchDesc dispatch = coverDispatch(cs, {warpedExtent.height, 1});
+                // One work group per scanline.
+                const VriDispatchDesc dispatch {warpedExtent.height, 1, 1};
                 rc.device.Core().CmdDispatch(rc.cmd, &dispatch);
                 rc.resourceSet.clear();
             });
