@@ -150,7 +150,8 @@ Frequently used options (`xmake run pvw --help` lists all of them):
 | `--no-depth-filling`, `--no-repair-silhouette-depth`, `--point-sampling` | Component ablations |
 | `--scene-profile`, `--scene`, `--camera-pos`, `--camera-yaw`, `--camera-pitch` | Scene and viewpoint |
 | `--render-width`, `--render-height` | Per-eye resolution |
-| `--debug-view forward \| warp \| warp-holes \| pullpush` | Show an intermediate result |
+| `--debug-view forward \| filled \| corrected \| warp \| warp-holes \| pullpush` | Show an intermediate result |
+| `--dump-intermediates <prefix>` | With `--max-frames`: also write the error map and every intermediate result to `<prefix><name>.bmp` |
 | `--max-frames <n>`, `--dump-frame <file.bmp>`, `--dump-view <panel>` | Run a fixed number of frames and save an image |
 
 ## Measurements
@@ -175,8 +176,20 @@ Method comparison. `scripts/reproduce_quality_table.ps1` (or `reproduce_quality_
 needs `python3` and writes the same values) reproduces the full-image comparison at
 the first Sculpture viewpoint of supplementary Table 3: graphics-based warping, 2x2 depth
 splatting, single-layer iterative depth warping and our method at 3234 x 3826 per eye with
-*s* = 0.35. It saves the images and writes the scores to `results/quality_table.csv`. Expected
-output on an NVIDIA RTX 4080 SUPER:
+*s* = 0.35. It saves the images and writes the scores to `results/quality_table.csv`. For figures
+it also writes `results/quality_table.json` (the same scores, the scores over the hole region and
+the image file names) and, per method, the intermediate images in `results/intermediate/`:
+forward-projected depth, depth after scanline filling, depth after outlier correction, the
+warped image before inpainting with and without the holes marked, and the FLIP error map.
+
+`-Viewpoints all` (`--viewpoints all`), or a comma-separated list of `sculpture-a`, `teaser`,
+`bistro-pipeline`, `bistro-balcony` and `bistro-balcony-near`, renders further viewpoints
+instead: the one above, those of Fig. 1 and Fig. 2, and the two ends of the near-field sequence
+of the supplementary video. Each gets the same files in `results/<id>/`, and
+`results/viewpoints.json` lists them with their camera settings. The Bistro viewpoints need
+`fetch_assets -Bistro`.
+
+Expected output of the script without arguments on an NVIDIA RTX 4080 SUPER:
 
 | Method | PSNR (dB) | FLIP | Paper PSNR (dB) | Paper FLIP |
 | --- | --- | --- | --- | --- |

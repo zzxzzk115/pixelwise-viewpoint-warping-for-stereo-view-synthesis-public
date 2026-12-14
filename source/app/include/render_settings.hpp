@@ -145,7 +145,9 @@ namespace pvw
     enum class IntermediateView
     {
         None = 0,
-        WarpForwardDepth,
+        WarpForwardDepth,   // payload of the forward pass, before depth filling
+        WarpFilledDepth,    // payload after depth filling; holes show their depth guide
+        WarpCorrectedDepth, // depth each pixel was reconstructed with, after outlier correction
         WarpBackward,
         WarpBackwardHoles, // backward-pass output with the disocclusions marked
         PullPushResult,
@@ -155,6 +157,8 @@ namespace pvw
     inline constexpr const char* kIntermediateViews[] = {
         "None",
         "Warp: forward depth/hole",
+        "Warp: filled depth",
+        "Warp: corrected depth",
         "Warp: backward/raw",
         "Figure: backward + disocclusion",
         "Pull-push: result",

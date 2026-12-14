@@ -588,9 +588,24 @@ namespace pvw
             switch (rs.debug.intermediateView)
             {
                 case IntermediateView::WarpForwardDepth:
-                    if (warpActive && warpDebug.forwardDepth >= 0 && warpDebug.holeMask >= 0)
+                    if (warpActive && warpDebug.unfilledDepth >= 0 && warpDebug.unfilledHoleMask >= 0)
+                        debugColor = m_Core.debugViewPass().addFigureDepthPass(
+                            fg, warpDebug.unfilledDepth, warpDebug.unfilledHoleMask, extent, camera.zNear, camera.zFar);
+                    else if (warpActive && warpDebug.forwardDepth >= 0 && warpDebug.holeMask >= 0)
                         debugColor = m_Core.debugViewPass().addFigureDepthPass(
                             fg, warpDebug.forwardDepth, warpDebug.holeMask, extent, camera.zNear, camera.zFar);
+                    break;
+                case IntermediateView::WarpFilledDepth:
+                    if (warpActive && rs.disocclusion.depthFilling && warpDebug.forwardDepth >= 0 &&
+                        warpDebug.holeMask >= 0)
+                        debugColor = m_Core.debugViewPass().addFigureDepthPass(
+                            fg, warpDebug.forwardDepth, warpDebug.holeMask, extent, camera.zNear, camera.zFar, false);
+                    break;
+                case IntermediateView::WarpCorrectedDepth:
+                    if (warpActive && rs.warp.method != WarpMethod::Graphics && rs.disocclusion.depthFilling &&
+                        rs.inpaint.depthAware && warpDebug.warped >= 0 && warpDebug.holeMask >= 0)
+                        debugColor = m_Core.debugViewPass().addFigureDepthPass(
+                            fg, warpDebug.warped, warpDebug.holeMask, extent, camera.zNear, camera.zFar, false, true);
                     break;
                 case IntermediateView::WarpBackward:
                     if (warpActive && warpDebug.warped >= 0)

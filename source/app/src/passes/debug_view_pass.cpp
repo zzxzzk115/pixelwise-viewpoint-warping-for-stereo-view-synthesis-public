@@ -18,14 +18,17 @@ namespace pvw
     {
         constexpr VriFormat kDebugFormat = VriFormat_RGBA8_UNORM;
 
-        // Push constants of debug/figure_depth: target size in pixels and the clip planes used to
-        // linearize depth.
+        // Push constants of debug/figure_depth: target size in pixels, the clip planes used to
+        // linearize depth, whether holes are drawn in magenta, and whether depth is read from the
+        // alpha channel of the warped image.
         struct FigureDepthPush
         {
             uint32_t width;
             uint32_t height;
             float    zNear;
             float    zFar;
+            uint32_t markHoles;
+            uint32_t alphaDepth;
         };
 
         struct OverlayPush
@@ -91,7 +94,9 @@ namespace pvw
                                                          const FrameGraphResource holeMask,
                                                          const vrf::Extent2D      extent,
                                                          const float              zNear,
-                                                         const float              zFar)
+                                                         const float              zFar,
+                                                         const bool               markHoles,
+                                                         const bool               alphaDepth)
     {
         const PipelineDesc desc {.figureDepth = true};
         const auto         fs = resolveFragment(desc);
@@ -127,14 +132,16 @@ namespace pvw
                                            .clearValue  = vrf::fg::ClearValue::OpaqueBlack,
                                        });
             },
-            [this, extent, zNear, zFar, desc](const FrameGraphResource&, FrameGraphPassResources&, void* ctx) {
+            [this, extent, zNear, zFar, markHoles, alphaDepth, desc](
+                const FrameGraphResource&, FrameGraphPassResources&, void* ctx) {
                 auto&       rc       = *static_cast<vrf::fg::RenderContext*>(ctx);
                 const auto& pipeline = getPipeline(desc);
                 if (!pipeline)
                     return;
                 rc.BeginRendering();
                 rc.BindPipeline(pipeline);
-                const FigureDepthPush push {extent.width, extent.height, zNear, zFar};
+                const FigureDepthPush push {
+                    extent.width, extent.height, zNear, zFar, markHoles ? 1u : 0u, alphaDepth ? 1u : 0u};
                 rc.device.Core().CmdSetConstants(rc.cmd, 0, &push, sizeof(push));
                 const VriDrawDesc draw {.vertexNum = 3, .instanceNum = 1};
                 rc.device.Core().CmdDraw(rc.cmd, &draw);

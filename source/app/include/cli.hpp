@@ -36,7 +36,10 @@ namespace pvw
         // extension. 0 dumps only the final frame.
         uint32_t    dumpSequenceStart {0};
         std::string dumpView; // dump this viewport panel at render resolution, not the window
-        std::string passCsv;  // per-pass GPU timings, any mode
+        // Path prefix: after the final frame, also write the error map and each intermediate view
+        // to <prefix><name>.bmp.
+        std::string dumpIntermediates;
+        std::string passCsv; // per-pass GPU timings, any mode
 
         // --- render resolution (overrides the headset profile) ---
         uint32_t renderWidth {0};

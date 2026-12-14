@@ -121,8 +121,8 @@ namespace pvw
         if (pixels)
         {
             // With --dump-sequence the frame number is inserted before the extension.
-            std::string path = m_Options.dumpFrame;
-            if (m_Options.dumpSequenceStart != 0)
+            std::string path = m_ExtraDumpPath.empty() ? m_Options.dumpFrame : m_ExtraDumpPath;
+            if (m_ExtraDumpPath.empty() && m_Options.dumpSequenceStart != 0)
             {
                 char suffix[16];
                 std::snprintf(suffix, sizeof(suffix), "_%04u", m_DumpFrameIndex);

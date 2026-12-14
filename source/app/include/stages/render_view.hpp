@@ -28,7 +28,11 @@ namespace pvw
     struct WarpDebug
     {
         FrameGraphResource holeMask {-1};
-        FrameGraphResource forwardDepth {-1};
+        FrameGraphResource forwardDepth {-1}; // depth payload after depth filling
+        // Hole mask and depth of the forward pass before depth filling. Filled only while that
+        // intermediate view is shown and depth filling is on.
+        FrameGraphResource unfilledHoleMask {-1};
+        FrameGraphResource unfilledDepth {-1};
         FrameGraphResource warped {-1};    // warp output before inpainting
         FrameGraphResource inpainted {-1}; // inpainting result
     };

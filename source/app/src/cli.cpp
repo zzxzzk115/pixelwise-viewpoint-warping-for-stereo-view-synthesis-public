@@ -48,6 +48,8 @@ namespace pvw
         constexpr std::initializer_list<std::pair<std::string_view, IntermediateView>> kDebugViews {
             {"none", IntermediateView::None},
             {"forward", IntermediateView::WarpForwardDepth},
+            {"filled", IntermediateView::WarpFilledDepth},
+            {"corrected", IntermediateView::WarpCorrectedDepth},
             {"warp", IntermediateView::WarpBackward},
             {"warp-holes", IntermediateView::WarpBackwardHoles},
             {"pullpush", IntermediateView::PullPushResult},
@@ -115,6 +117,12 @@ namespace pvw
                       "(case-insensitive) at render resolution instead of the window, "
                       "e.g. --dump-view Error. "
                       "The window is written when no label matches");
+            program.add_argument("--dump-intermediates")
+                .default_value(std::string {})
+                .help("debug mode, with --max-frames: after the final frame also write the panels "
+                      "the current settings produce to <prefix><name>.bmp at render resolution, "
+                      "name being flip_error (needs --error-map), forward_depth, filled_depth, "
+                      "corrected_depth, warped and warped_holes");
             // Debug-mode viewpoint. The values match the Position/Yaw/Pitch readout of the Debug
             // panel.
             program.add_argument("--camera-pos")
@@ -398,7 +406,7 @@ namespace pvw
                       "the per-frame readback makes the frame times unusable");
             program.add_argument("--debug-view")
                 .default_value(std::string {"none"})
-                .help("intermediate result panel: none | forward | warp | warp-holes | pullpush");
+                .help("intermediate result panel: none | forward | filled | corrected | warp | warp-holes | pullpush");
         }
 
         void applySession(const argparse::ArgumentParser& program, SessionOptions& s)
@@ -431,6 +439,7 @@ namespace pvw
             s.dumpFrame         = program.get<std::string>("--dump-frame");
             s.dumpSequenceStart = program.get<uint32_t>("--dump-sequence");
             s.dumpView          = program.get<std::string>("--dump-view");
+            s.dumpIntermediates = program.get<std::string>("--dump-intermediates");
             s.passCsv           = program.get<std::string>("--pass-csv");
             s.renderWidth       = program.get<uint32_t>("--render-width");
             s.renderHeight      = program.get<uint32_t>("--render-height");

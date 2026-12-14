@@ -31,14 +31,16 @@ namespace pvw
                                                  glm::vec4               sourceUvRect    = {0.0f, 0.0f, 1.0f, 1.0f});
 
         // Copies `source` into a new texture, for inspecting a resource a later pass overwrites
-        // in place. Alpha is not preserved; the blit writes 1.
-        [[nodiscard]] FrameGraphResource addSnapshotPass(FrameGraph&, FrameGraphResource source);
+        // in place. The blit writes alpha 1 unless keepAlpha is set.
+        [[nodiscard]] FrameGraphResource
+        addSnapshotPass(FrameGraph&, FrameGraphResource source, bool keepAlpha = false);
 
         // The uv rect and the sampler are a push constant and a descriptor, not cache keys.
         struct PipelineDesc
         {
             VriFormat targetFormat {VriFormat_Unknown};
             bool      gammaCorrection {false};
+            bool      keepAlpha {false};
         };
         // Found by ADL from PassBase::getPipeline. Hashes every member.
         [[nodiscard]] friend std::size_t hashValue(const PipelineDesc& d)
@@ -46,6 +48,7 @@ namespace pvw
             std::size_t h = 0;
             hashCombine(h, static_cast<uint32_t>(d.targetFormat));
             hashCombine(h, d.gammaCorrection);
+            hashCombine(h, d.keepAlpha);
             return h;
         }
 

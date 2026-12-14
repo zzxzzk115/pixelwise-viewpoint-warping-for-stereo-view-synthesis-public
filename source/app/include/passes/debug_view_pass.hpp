@@ -24,13 +24,17 @@ namespace pvw
 
         // Linear color to sRGB RGBA8.
         [[nodiscard]] FrameGraphResource addPass(FrameGraph&, FrameGraphResource source, vrf::Extent2D extent);
-        // The depth payload as a grayscale image with the disocclusions marked.
+        // The depth payload as a grayscale image. With markHoles the disocclusions are drawn in
+        // magenta; otherwise they show the depth stored for them. With alphaDepth `depth` is
+        // the output of the compute warp and the depth is decoded from its alpha channel.
         [[nodiscard]] FrameGraphResource addFigureDepthPass(FrameGraph&,
                                                             FrameGraphResource depth,
                                                             FrameGraphResource holeMask,
                                                             vrf::Extent2D      extent,
                                                             float              zNear,
-                                                            float              zFar);
+                                                            float              zFar,
+                                                            bool               markHoles  = true,
+                                                            bool               alphaDepth = false);
         // `color` with the disocclusions marked, in the format of `color`.
         [[nodiscard]] FrameGraphResource
         addHoleOverlayPass(FrameGraph&, FrameGraphResource color, FrameGraphResource holeMask, vrf::Extent2D extent);

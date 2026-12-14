@@ -33,7 +33,10 @@ Replicating a result
   target eye directly and synthesizes it with graphics-based (mesh) warping, 2x2 depth
   splatting, single-layer iterative depth warping and the proposed method, saves the five
   images to results\ as BMP files, and writes results\quality_table.csv (comma-separated text,
-  one row per method). It takes about three minutes.
+  one row per method). It also saves the intermediate images of each method (forward-projected
+  depth, filled depth, corrected depth, warped image before inpainting, hole overlay, FLIP error map) to results\intermediate\
+  and writes results\quality_table.json, which adds the scores over the hole region and the
+  image file names. It takes about a minute and a half and writes about 1.2 GB.
 
   The first run on a machine takes about a minute and a half longer: the application compresses
   the scene textures once and stores them (about 2 GB) in %LOCALAPPDATA%\vrf. Its window shows

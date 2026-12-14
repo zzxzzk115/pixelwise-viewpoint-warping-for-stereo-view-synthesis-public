@@ -168,6 +168,11 @@ namespace pvw
         void     writePassCsv() const;
         bool     m_DumpThisFrame {false};
         uint32_t m_DumpFrameIndex {0}; // 1-based, for sequence file numbering
+        // Set while --dump-intermediates writes its images: the panel label and the file of the
+        // current one. A label that matches no panel is skipped.
+        std::string m_ExtraDumpView;
+        std::string m_ExtraDumpPath;
+        void        dumpIntermediates();
         // Present reported out-of-date (extents may still agree): rebuild the swapchain next frame.
         bool       m_ForceSwapchainRebuild {false};
         VriBuffer* m_DumpReadback {nullptr};

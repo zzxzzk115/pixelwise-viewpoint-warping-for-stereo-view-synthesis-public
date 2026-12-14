@@ -14,7 +14,15 @@ namespace pvw
         {
             if (view == IntermediateView::None)
                 return nullptr;
-            return s.warp.mode == WarpMode::None ? "needs a warp mode other than None" : nullptr;
+            if (s.warp.mode == WarpMode::None)
+                return "needs a warp mode other than None";
+            if (view == IntermediateView::WarpFilledDepth &&
+                (s.warp.method == WarpMethod::Graphics || !s.disocclusion.depthFilling))
+                return "needs compute warping with depth filling";
+            if (view == IntermediateView::WarpCorrectedDepth &&
+                (s.warp.method == WarpMethod::Graphics || !s.disocclusion.depthFilling || !s.inpaint.depthAware))
+                return "needs compute warping with depth filling and depth-aware inpainting";
+            return nullptr;
         }
     } // namespace
 

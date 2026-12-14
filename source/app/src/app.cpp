@@ -49,6 +49,8 @@ namespace pvw
                 continue;
             if (m_Options.maxFrames != 0 && ++frameCount >= m_Options.maxFrames)
             {
+                if (!m_Quit && !m_Options.dumpIntermediates.empty())
+                    dumpIntermediates();
                 vrf::LogInfo("pvw: exit - reached --max-frames {}", m_Options.maxFrames);
                 break;
             }
@@ -62,6 +64,44 @@ namespace pvw
             vrf::LogInfo("pvw: exit - mode '{}' finished", m_ModeName);
 
         return 0;
+    }
+
+    // Renders further frames at the settings of the final one and writes one panel per image:
+    // the error map, then each intermediate view in turn.
+    void App::dumpIntermediates()
+    {
+        struct Image
+        {
+            const char*      name;
+            const char*      label; // part of the panel label
+            IntermediateView view;
+        };
+        const Image images[] = {
+            {"flip_error", "error map", IntermediateView::None},
+            {"forward_depth", kIntermediateViews[1], IntermediateView::WarpForwardDepth},
+            {"filled_depth", kIntermediateViews[2], IntermediateView::WarpFilledDepth},
+            {"corrected_depth", kIntermediateViews[3], IntermediateView::WarpCorrectedDepth},
+            {"warped", kIntermediateViews[4], IntermediateView::WarpBackward},
+            {"warped_holes", kIntermediateViews[5], IntermediateView::WarpBackwardHoles},
+        };
+        const IntermediateView previous = m_RenderSettings.debug.intermediateView;
+        for (const Image& image : images)
+        {
+            if (image.view != IntermediateView::None)
+                m_RenderSettings.debug.intermediateView = image.view;
+            m_ExtraDumpView = image.label;
+            m_ExtraDumpPath = m_Options.dumpIntermediates + image.name + ".bmp";
+            // The first frame builds the panel, the second is written.
+            for (int pass = 0; pass < 2 && !m_Quit && !m_Window->ShouldClose(); ++pass)
+            {
+                m_DumpThisFrame = pass == 1;
+                frame();
+            }
+        }
+        m_DumpThisFrame = false;
+        m_ExtraDumpView.clear();
+        m_ExtraDumpPath.clear();
+        m_RenderSettings.debug.intermediateView = previous;
     }
 
     void App::frame()
@@ -326,15 +366,17 @@ namespace pvw
             {
                 // --dump-view reads back a Viewport panel texture at render resolution. When no
                 // panel label matches, the window is dumped and a warning is logged.
-                vrf::fg::Texture* dumpTarget = &backbuffer;
-                if (!m_Options.dumpView.empty() && m_Mode)
+                vrf::fg::Texture*  dumpTarget = &backbuffer;
+                const bool         extra      = !m_ExtraDumpView.empty();
+                const std::string& dumpView   = extra ? m_ExtraDumpView : m_Options.dumpView;
+                if (!dumpView.empty() && m_Mode)
                 {
                     const auto lower = [](std::string v) {
                         for (char& c : v)
                             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                         return v;
                     };
-                    const std::string want  = lower(m_Options.dumpView);
+                    const std::string want  = lower(dumpView);
                     bool              found = false;
                     for (const auto& v : m_Mode->viewportContent().views)
                     {
@@ -345,12 +387,17 @@ namespace pvw
                             break;
                         }
                     }
-                    if (!found)
+                    if (!found && extra)
+                        dumpTarget = nullptr; // this method does not produce the panel
+                    else if (!found)
                         vrf::LogWarning("pvw: --dump-view '{}' matched no panel; dumping the window",
                                         m_Options.dumpView);
                 }
-                m_DumpExtent = dumpTarget->GetExtent();
-                recordFrameDump(renderContext, *dumpTarget, cmd);
+                if (dumpTarget)
+                {
+                    m_DumpExtent = dumpTarget->GetExtent();
+                    recordFrameDump(renderContext, *dumpTarget, cmd);
+                }
             }
 
             renderContext.TransitionTexture(backbuffer,

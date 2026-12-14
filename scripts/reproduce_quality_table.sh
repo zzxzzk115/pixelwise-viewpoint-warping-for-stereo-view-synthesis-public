@@ -5,17 +5,52 @@
 # vertical field of view, 0.065 m eye separation, source widening s = 0.35, depth-aware pull-push
 # inpainting, area lights off.
 #
-# The script takes no arguments. For each method it saves the synthesized right eye, compares it
+# Without arguments the script measures that viewpoint. For each method it saves the synthesized right eye, compares it
 # with the directly rendered right eye, and writes results/quality_table.csv:
 #   PSNR_dB   PSNR of the saved 8-bit images (display RGB), the measure used in the paper
 #   SSIM, FLIP, Hole_px   reported by the application for the same frame; Hole_px is the number
 #                         of pixels the method left to inpainting
 # The images are kept in results/ as BMP files.
 #
+# For figures and web pages the script also writes
+#   results/quality_table.json    the settings, the scores above, the scores over the hole region
+#                                 and the file names of all images
+#   results/intermediate/         per method: the forward-projected depth with holes in magenta,
+#                                 the depth after scanline filling, where holes show their depth
+#                                 guide, the depth each pixel is reconstructed with after the
+#                                 outlier correction (none of the three for mesh warping, which
+#                                 has no such stages), the warped image before inpainting, the
+#                                 same with holes in magenta, and the FLIP error map of the final
+#                                 image
+#
+# --viewpoints all, or a comma-separated list of the ids below, renders further viewpoints for
+# figures and web pages instead. Each one gets the same files in results/<id>/, and
+# results/viewpoints.json lists them with their camera settings:
+#   sculpture-a          the viewpoint above
+#   teaser               Fig. 1, pose fitted to the published figure
+#   bistro-pipeline      Fig. 2
+#   bistro-balcony       far end of the near-field sequence of the supplementary video
+#   bistro-balcony-near  near end of the same sequence
+# The Bistro viewpoints need the Bistro scene and its environment map, which
+# scripts/fetch_assets.sh --bistro installs. --bistro-scene and --env-map give their locations
+# when they are elsewhere.
+#
 # Build first with scripts/build.sh and download the scenes with scripts/fetch_assets.sh.
 # Requires python3 for the PSNR computation. This is the counterpart of
 # reproduce_quality_table.ps1 and writes the same values.
 set -euo pipefail
+
+viewpoints=""
+bistro_scene=""
+env_map=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --viewpoints) viewpoints="$2"; shift 2 ;;
+        --bistro-scene) bistro_scene="$2"; shift 2 ;;
+        --env-map) env_map="$2"; shift 2 ;;
+        *) echo "unknown argument '$1'" >&2; exit 1 ;;
+    esac
+done
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -37,8 +72,8 @@ for candidate in python3 python; do
 done
 [ -n "$python" ] || { echo "python3 was not found on PATH" >&2; exit 1; }
 
-out_dir="$root/results"
-mkdir -p "$out_dir"
+results_dir="$root/results"
+mkdir -p "$results_dir"
 
 # PSNR over the three color channels of two uncompressed 24- or 32-bit BMP images, peak value 255.
 psnr() {
@@ -83,59 +118,191 @@ print("%.3f" % (10.0 * math.log10(255.0 * 255.0 / mse)))
 PY
 }
 
-common=(--mode debug --sim --no-vsync
-        --scene-profile intel-sponza-tree --area-light-profile none
-        --render-width 3234 --render-height 3826 --camera-fov 70
-        --warp-offset 0.065 --no-ssr
-        --max-frames 32 --dump-view Right)
+# Viewpoints: id | label | scene | profile | width | height | fov | area lights | sky | position |
+# yaw | pitch. Position, yaw and pitch are the values of --camera-pos, --camera-yaw and
+# --camera-pitch; the first viewpoint is the spawn pose of the scene profile and is run without them.
+table=(
+    'sculpture-a|Sculpture, supplementary Table 3, viewpoint A|sponza|intel-sponza-tree|3234|3826|70|none|false|6.885 1.394 0.155|-165.8|-3.51'
+    'teaser|Sponza, teaser (Fig. 1)|sponza|intel-sponza-tree|1600|1600|39.6|vr-sculpture|false|7.238 1.45 1.375|-143|-1.55'
+    'bistro-pipeline|Bistro, pipeline (Fig. 2)|bistro|bistro|1600|1600|39.6|none|true|-1.9812 0.3047 0.8995|-19.332|1.404'
+    'bistro-balcony|Bistro, balcony|bistro|bistro|1600|1600|60|none|true|-6.5 15.5 9.5|-45|0'
+    'bistro-balcony-near|Bistro, balcony, near the railing|bistro|bistro|1600|1600|60|none|true|-5.85 15.5 8.85|-45|0'
+)
 
-log="$out_dir/.pvw.log"
+eye_separation=0.065
+widening=0.35
 
-# run_pvw <description> <image> <arguments...>: runs the application and leaves its output in $log.
+log="$results_dir/.pvw.log"
+
+# run_pvw <description> <image> <view> <arguments...>: runs the application, saves the viewport
+# panel whose label contains <view> and leaves the output in $log.
 run_pvw() {
-    local what="$1" image="$2"
-    shift 2
+    local what="$1" image="$2" view="$3"
+    shift 3
     echo "running: $what"
     # An image left by an earlier run must not be mistaken for the result of this one.
     rm -f "$image"
     # The application logs to stderr.
-    if ! "$exe" "${common[@]}" "$@" --dump-frame "$image" >"$log" 2>&1; then
+    if ! "$exe" "$@" --dump-view "$view" --dump-frame "$image" >"$log" 2>&1; then
         echo "pvw failed for '$what'" >&2
         exit 1
     fi
     [ -f "$image" ] || { echo "pvw did not save $image" >&2; exit 1; }
     if grep -q 'matched no panel' "$log"; then
-        echo "pvw saved the window instead of the right-eye view for '$what'" >&2
+        echo "pvw saved the window instead of the '$view' view for '$what'" >&2
         exit 1
     fi
 }
 
-truth="$out_dir/ground_truth.bmp"
-run_pvw 'ground truth (right eye rendered directly)' "$truth" --warp-mode none
-
 names=('Mesh-based warping' '2x2 depth splatting' 'Iterative depth (single layer)' 'Ours')
-files=(mesh.bmp splat2x2.bmp iterative.bmp ours.bmp)
+keys=(mesh splat2x2 iterative ours)
 methods=('--warp-method graphics'
          '--warp-method compute --splat-kernel corner2x2'
          '--warp-method iterative'
          '--warp-method compute')
 
-pattern='quality: frame FLIP \([^ ]*\) SSIM \([^ ]*\) PSNR [^ ]* RMSE [^ ]* | hole .* holes \([0-9]*\) px'
+# Intermediate images the application writes in the same run with --dump-intermediates. Mesh
+# warping rasterizes the grid directly, so it has no forward depth projection and no depth filling.
+views=(forward_depth filled_depth corrected_depth warped warped_holes flip_error)
 
-csv="$out_dir/quality_table.csv"
-echo '"Method","PSNR_dB","SSIM","FLIP","Hole_px"' >"$csv"
-for i in "${!names[@]}"; do
-    image="$out_dir/${files[$i]}"
-    # shellcheck disable=SC2086  # the method arguments are split on purpose
-    run_pvw "${names[$i]}" "$image" --warp-mode left-to-right --wider-reference 0.35 \
-            --live-metrics-interval 5 --error-map ${methods[$i]}
-    line="$(grep 'quality: frame FLIP' "$log" | tail -n 1 || true)"
-    values="$(printf '%s\n' "$line" | sed -n "s/.*$pattern.*/\1 \2 \3/p")"
-    [ -n "$values" ] || { echo "no quality line in the log of '${names[$i]}'" >&2; exit 1; }
-    read -r flip ssim holes <<<"$values"
-    echo "\"${names[$i]}\",\"$(psnr "$image" "$truth")\",\"$ssim\",\"$flip\",\"$holes\"" >>"$csv"
+warp=(--warp-mode left-to-right --wider-reference "$widening")
+measure=(--live-metrics-interval 5 --error-map)
+pattern='quality: frame FLIP \([^ ]*\) SSIM \([^ ]*\) PSNR [^ ]* RMSE [^ ]* | hole FLIP \([^ ]*\) SSIM \([^ ]*\) PSNR \([^ ]*\) RMSE [^ ]* | holes \([0-9]*\) px'
+
+# settings_json <row> <indent>: the settings object of a viewpoint.
+settings_json() {
+    local id label scene profile width height fov lights sky pos yaw pitch
+    IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
+    local in="$2"
+    cat <<JSON
+{
+$in  "scene": "$profile",
+$in  "width": $width,
+$in  "height": $height,
+$in  "fov_y_deg": $fov,
+$in  "eye_separation_m": $eye_separation,
+$in  "source_widening": $widening,
+$in  "warp": "left-to-right",
+$in  "camera_pos": [${pos// /, }],
+$in  "yaw": $yaw,
+$in  "pitch": $pitch,
+$in  "fov": $fov,
+$in  "area_light_profile": "$lights",
+$in  "sky": $sky
+$in}
+JSON
+}
+
+# run_viewpoint <row> <directory>: renders the target eye directly and with the four methods, and
+# writes the images, the table and the JSON file of one viewpoint.
+run_viewpoint() {
+    local id label scene profile width height fov lights sky pos yaw pitch
+    IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
+    local out_dir="$2"
+    mkdir -p "$out_dir/intermediate"
+
+    local common=(--mode debug --sim --no-vsync
+                  --scene-profile "$profile" --area-light-profile "$lights"
+                  --render-width "$width" --render-height "$height" --camera-fov "$fov"
+                  --warp-offset "$eye_separation" --no-ssr --max-frames 32)
+    if [ "$id" != sculpture-a ]; then
+        # shellcheck disable=SC2206  # the position is split into its three numbers on purpose
+        common+=(--camera-pos $pos --camera-yaw "$yaw" --camera-pitch "$pitch")
+    fi
+    if [ "$scene" = bistro ]; then
+        local model="${bistro_scene:-$root/assets/models/BistroOfficial/BistroExterior.fbx}"
+        local map="${env_map:-$root/assets/textures/environment/citrus_orchard_puresky_4k.hdr}"
+        [ -f "$model" ] || { echo "Bistro scene not found at $model (run fetch_assets with --bistro, or give the path with --bistro-scene)" >&2; exit 1; }
+        [ -f "$map" ] || { echo "environment map not found at $map (run fetch_assets with --bistro, or give the path with --env-map)" >&2; exit 1; }
+        if [ -n "$bistro_scene" ]; then common+=(--scene "$model"); fi
+        common+=(--sky --env-map "$map")
+    fi
+
+    local truth="$out_dir/ground_truth.bmp"
+    run_pvw "$id: ground truth (right eye rendered directly)" "$truth" Right "${common[@]}" --warp-mode none
+
+    local csv="$out_dir/quality_table.csv"
+    local json="$out_dir/quality_table.json"
+    echo '"Method","PSNR_dB","SSIM","FLIP","Hole_px"' >"$csv"
+    # psnr_db is computed from the saved images; the hole_* scores are the application's figures
+    # over the pixels the method left to inpainting.
+    {
+        printf '{\n  "settings": '
+        settings_json "$1" '  '
+        printf '  ,\n  "ground_truth": "ground_truth.bmp",\n  "methods": [\n'
+    } >"$json"
+    local i key image line values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
+    for i in "${!names[@]}"; do
+        key="${keys[$i]}"
+        image="$out_dir/$key.bmp"
+        rm -f "$out_dir/intermediate/${key}_"*.bmp
+        # shellcheck disable=SC2086  # the method arguments are split on purpose
+        run_pvw "$id: ${names[$i]}" "$image" Right "${common[@]}" "${warp[@]}" "${measure[@]}" ${methods[$i]} \
+                --dump-intermediates "$out_dir/intermediate/${key}_"
+        line="$(grep 'quality: frame FLIP' "$log" | tail -n 1 || true)"
+        values="$(printf '%s\n' "$line" | sed -n "s/.*$pattern.*/\1 \2 \3 \4 \5 \6/p")"
+        [ -n "$values" ] || { echo "no quality line in the log of '${names[$i]}'" >&2; exit 1; }
+        read -r flip ssim hole_flip hole_ssim hole_psnr holes <<<"$values"
+        score="$(psnr "$image" "$truth")"
+        echo "\"${names[$i]}\",\"$score\",\"$ssim\",\"$flip\",\"$holes\"" >>"$csv"
+
+        images="\"result\": \"$key.bmp\""
+        count=0
+        for v in "${views[@]}"; do
+            file="intermediate/${key}_$v.bmp"
+            [ -f "$out_dir/$file" ] || continue
+            images="$images, \"$v\": \"$file\""
+            count=$((count + 1))
+        done
+        [ "$count" -ge 3 ] || { echo "pvw did not save the intermediate images of '${names[$i]}'" >&2; exit 1; }
+
+        [ "$i" -eq 0 ] || echo ',' >>"$json"
+        printf '    {"key": "%s", "name": "%s", "psnr_db": %s, "ssim": %s, "flip": %s, "hole_px": %s, "hole_psnr_db": %s, "hole_ssim": %s, "hole_flip": %s, "images": {%s}}' \
+               "$key" "${names[$i]}" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$images" >>"$json"
+    done
+    printf '\n  ]\n}\n' >>"$json"
+    rm -f "$log"
+
+    column -s, -t "$csv" 2>/dev/null | tr -d '"' || cat "$csv"
+    echo "wrote $csv"
+    echo "wrote $json"
+}
+
+if [ -z "$viewpoints" ]; then
+    run_viewpoint "${table[0]}" "$results_dir"
+    exit 0
+fi
+
+IFS=',' read -r -a requested <<<"$viewpoints"
+for id in "${requested[@]}"; do
+    known=false
+    for row in "${table[@]}"; do
+        if [ "$id" = all ] || [ "$id" = "${row%%|*}" ]; then known=true; fi
+    done
+    "$known" || { echo "unknown viewpoint '$id'" >&2; exit 1; }
 done
-rm -f "$log"
 
-column -s, -t "$csv" 2>/dev/null | tr -d '"' || cat "$csv"
-echo "wrote $csv"
+for row in "${table[@]}"; do
+    id="${row%%|*}"
+    case ",$viewpoints," in
+        *",all,"* | *",$id,"*) run_viewpoint "$row" "$results_dir/$id" ;;
+    esac
+done
+
+# viewpoints.json lists every viewpoint that has been rendered, including those of earlier runs.
+index="$results_dir/viewpoints.json"
+first=true
+echo '[' >"$index"
+for row in "${table[@]}"; do
+    IFS='|' read -r id label scene _ <<<"$row"
+    [ -f "$results_dir/$id/quality_table.json" ] || continue
+    "$first" || echo '  ,' >>"$index"
+    first=false
+    {
+        printf '  {\n    "id": "%s",\n    "label": "%s",\n    "scene": "%s",\n    "dir": "%s",\n    "settings": ' "$id" "$label" "$scene" "$id"
+        settings_json "$row" '    '
+        printf '  }\n'
+    } >>"$index"
+done
+echo ']' >>"$index"
+echo "wrote $index"

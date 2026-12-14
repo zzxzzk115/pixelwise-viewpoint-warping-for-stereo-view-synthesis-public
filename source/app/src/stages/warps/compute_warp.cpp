@@ -53,7 +53,8 @@ namespace pvw
         // that image in place, so these views need a copy.
         [[nodiscard]] bool wantsRawBackward(const RenderSettings& settings)
         {
-            return settings.debug.intermediateView == IntermediateView::WarpBackward ||
+            return settings.debug.intermediateView == IntermediateView::WarpCorrectedDepth ||
+                   settings.debug.intermediateView == IntermediateView::WarpBackward ||
                    settings.debug.intermediateView == IntermediateView::WarpBackwardHoles;
         }
     } // namespace
@@ -99,6 +100,13 @@ namespace pvw
                                                               ctx.extent,
                                                               ctx.settings.warp.atomicVariant,
                                                               ctx.settings.warp.splatKernel);
+        if (ctx.debug && ctx.settings.disocclusion.depthFilling &&
+            ctx.settings.debug.intermediateView == IntermediateView::WarpForwardDepth)
+        {
+            const auto unfilled         = m_HoleMask->addPass(ctx.fg, forward.holeDepthPayload, ctx.extent);
+            ctx.debug->unfilledHoleMask = unfilled.mask;
+            ctx.debug->unfilledDepth    = unfilled.depth;
+        }
         const auto holeDepthPayload =
             ctx.settings.disocclusion.depthFilling ?
                 m_ScanlineFill->addPass(ctx.fg, ctx.blackboard, forward.holeDepthPayload, ctx.extent) :
@@ -129,7 +137,10 @@ namespace pvw
         if (ctx.debug)
         {
             ctx.debug->warped = wantsRawBackward(ctx.settings) ?
-                                    m_Snapshot->addSnapshotPass(ctx.fg, backward.backward) :
+                                    m_Snapshot->addSnapshotPass(ctx.fg,
+                                                                backward.backward,
+                                                                ctx.settings.debug.intermediateView ==
+                                                                    IntermediateView::WarpCorrectedDepth) :
                                     backward.backward;
             // With a skybox the backward pass updates the mask: sky-guided holes it resolves become
             // valid, pixels it cannot reconstruct become holes.

@@ -82,10 +82,12 @@ namespace pvw
 
     // Copies the source rgb into a new texture of the same extent and format. Keeps an image that a
     // later pass updates in place.
-    FrameGraphResource BlitPass::addSnapshotPass(FrameGraph& fg, const FrameGraphResource source)
+    FrameGraphResource BlitPass::addSnapshotPass(FrameGraph& fg, const FrameGraphResource source, const bool keepAlpha)
     {
+        const std::vector<vrf::ShaderKeyword> keywords {{"GAMMA_CORRECTION", 0u}, {"KEEP_ALPHA", keepAlpha ? 1u : 0u}};
+
         const auto srcDesc = fg.getDescriptor<vrf::fg::FrameGraphTexture>(source);
-        const auto fs      = m_Shaders.resolve("present/blit", vrf::ShaderStage::Fragment, {{"GAMMA_CORRECTION", 0u}});
+        const auto fs      = m_Shaders.resolve("present/blit", vrf::ShaderStage::Fragment, keywords);
         if (!fs)
         {
             vrf::LogError("BlitPass: shader resolve failed: {}", fs.error().message);
@@ -118,13 +120,13 @@ namespace pvw
                                                 .clearValue  = vrf::fg::ClearValue::Zero,
                                             });
             },
-            [this, format = srcDesc.format, sampler = shaderVar(*fs, "s_Linear").location](
+            [this, keepAlpha, format = srcDesc.format, sampler = shaderVar(*fs, "s_Linear").location](
                 const Data&, FrameGraphPassResources&, void* ctx) {
                 auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
                 // Source and target have the same extent, so nearest filtering copies texels
                 // exactly.
                 rc.SetSampler(sampler.set, sampler.binding, rc.samplers["nearestClamp"]);
-                const auto& pipeline = getPipeline(PipelineDesc {format, false});
+                const auto& pipeline = getPipeline(PipelineDesc {format, false, keepAlpha});
                 if (!pipeline)
                     return;
                 rc.BeginRendering();
@@ -140,7 +142,8 @@ namespace pvw
 
     vrf::fg::PassPipeline BlitPass::createPipeline(const PipelineDesc& desc) const
     {
-        const std::vector<vrf::ShaderKeyword> keywords {{"GAMMA_CORRECTION", desc.gammaCorrection ? 1u : 0u}};
+        const std::vector<vrf::ShaderKeyword> keywords {{"GAMMA_CORRECTION", desc.gammaCorrection ? 1u : 0u},
+                                                        {"KEEP_ALPHA", desc.keepAlpha ? 1u : 0u}};
 
         auto vs = m_Shaders.resolve("present/blit", vrf::ShaderStage::Vertex, keywords);
         auto fs = m_Shaders.resolve("present/blit", vrf::ShaderStage::Fragment, keywords);

@@ -1,12 +1,16 @@
 // Fullscreen copy of a window of the source image. GAMMA_CORRECTION encodes linear color with
-// gamma 2.2 for a UNORM target.
+// gamma 2.2 for a UNORM target. KEEP_ALPHA copies the source alpha instead of writing 1.
 import vsh;
 
 [VshKeyword("GAMMA_CORRECTION", "bool", "permute", "global")]
+[VshKeyword("KEEP_ALPHA", "bool", "permute", "global")]
 void __vsh_meta() {}
 
 #ifndef GAMMA_CORRECTION
 #define GAMMA_CORRECTION 0
+#endif
+#ifndef KEEP_ALPHA
+#define KEEP_ALPHA 0
 #endif
 
 [[vk::binding(0, 0)]] Texture2D t_Source;
@@ -41,9 +45,14 @@ VSOutput vertexMain(uint vertexId: SV_VertexID)
 [shader("fragment")]
 float4 fragmentMain(VSOutput input) : SV_Target
 {
-    float3 color = t_Source.Sample(s_Linear, pc.uvOffset + input.uv * pc.uvScale).rgb;
+    const float4 texel = t_Source.Sample(s_Linear, pc.uvOffset + input.uv * pc.uvScale);
+    float3       color = texel.rgb;
 #if GAMMA_CORRECTION
     color = pow(color, 1.0 / 2.2);
 #endif
+#if KEEP_ALPHA
+    return float4(color, texel.a);
+#else
     return float4(color, 1.0);
+#endif
 }
