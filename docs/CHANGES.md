@@ -19,6 +19,9 @@ maximum finds the last valid pixel before each hole). The output is identical bi
 NVIDIA RTX 4080 SUPER the pass takes 0.03 ms instead of 0.25 ms at 1440 x 1600 per eye, and
 0.17 ms instead of 1.18 ms at 3234 x 3826.
 
+The two changes that affect the scores of the method comparison are described with its
+[expected output](MEASUREMENTS.md#expected-output).
+
 ## Differences from the paper and known limitations
 
 Metrics computed by the application. The quality values that the application logs are not the

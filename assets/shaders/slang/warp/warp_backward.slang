@@ -84,6 +84,7 @@ struct PushConstants
     float depthDisparityThreshold4SamplingColor; // t_c, color filtering tolerance
     uint  skyAware;      // non-zero: reconstruct sky-guided holes from source sky
     uint pointSampling; // non-zero: point-sample finite depths (ablation, supplementary Sec. 3)
+    uint occlusionAware; // non-zero: source visibility test and column search for hole guides
 };
 [[vk::push_constant]] PushConstants pc;
 
@@ -112,6 +113,49 @@ static const uint kSkyGeometryId = 0u;
 uint geometryIdAt(int2 coord, int2 texSize)
 {
     return t_SourceVisibility.Load(int3(clamp(coord, int2(0, 0), texSize - int2(1, 1)), 0));
+}
+
+// A farther guide is searched over at most height / kGuideSearchFraction rows above and below.
+static const int kGuideSearchFraction = 64;
+
+// Depth guide of a hole pixel after a search along its column. Depth filling assigns the guide
+// row by row, from the valid pixel next to the hole on the far side. Where that pixel belongs to
+// a surface that ends at the hole, for example the tip of a thin object or a part of the
+// occluder's own silhouette, the guide is the depth of that surface and the inpainting spreads
+// its color into the hole. The rows above or below often carry the guide of the surface behind
+// it. The search follows the holes in both vertical directions for as long as their guides agree
+// with the guide of this pixel (Eq. (1), t = t_c). It adopts the first guide that lies behind
+// them across a depth step, and ends at a nearer guide, at a guide that has drifted away without
+// a step, as on a floor, and at any pixel that is not a hole with a finite guide.
+uint columnGuide(int2 coords, int2 size, uint payload)
+{
+    const float t      = pc.depthDisparityThreshold4SamplingColor;
+    const float own    = decodeDepth01(payload);
+    const int   reach  = max(size.y / kGuideSearchFraction, 1);
+    uint        result = payload;
+    for (int direction = -1; direction <= 1; direction += 2)
+    {
+        float previous = own;
+        for (int step = 1; step <= reach; ++step)
+        {
+            const int y = coords.y + direction * step;
+            if (y < 0 || y >= size.y)
+                break;
+            const uint q = payloadLoad(uint(y) * uint(size.x) + uint(coords.x));
+            if (!isHole(q) || q >= 0xfffffffeu)
+                break;
+            const float depth = decodeDepth01(q);
+            if (depthViewSameSurface(depth, own, t))
+            {
+                previous = depth;
+                continue;
+            }
+            if (depthViewSeparated(previous, depth, t))
+                result = max(result, q);
+            break;
+        }
+    }
+    return result;
 }
 
 // Sky lookup for a hole (supplementary Sec. 1.3, skybox handling): back-projects the target
@@ -246,6 +290,8 @@ void processPixel(uint3 globalId, uint3 localId)
     if (hole)
     {
 #if ENABLE_DEPTH_SCANLINE_FILL
+        if (pc.occlusionAware != 0u && p < 0xfffffffeu)
+            p = columnGuide(pixelCoords, warpedTexSize, p);
         // A remaining hole stores zero color and its depth guide d unscaled in alpha. This is the
         // level-zero encoding; only coarser pull-push levels use d / 2 + 0.5 for invalid
         // samples. Guides below 0.5 overlap the valid range and are classified as valid by the
@@ -338,6 +384,20 @@ void processPixel(uint3 globalId, uint3 localId)
         pixelCoordsOriginal.y >= texSize.y)
     {
         colorStore(pixelCoords, float4(0.0, 0.0, 0.0, 1.0));
+        markHole(pixelCoords);
+        return;
+    }
+
+    // Source visibility. The back-projection also gives the depth at which the point would appear
+    // in the source view. A source surface in front of that depth by more than t_c hides the
+    // point, so its color is not available in the source image. This happens where depth filling
+    // closes a one-pixel disocclusion with the depth of the surface behind it. The pixel becomes a
+    // hole that keeps its depth as guide.
+    if (pc.occlusionAware != 0u && depth01 < 1.0 &&
+        depthViewSeparated(t_Depth.Load(int3(pixelCoordsOriginal, 0)).r, ndcOriginal.z,
+                           pc.depthDisparityThreshold4SamplingColor))
+    {
+        colorStore(pixelCoords, float4(0.0, 0.0, 0.0, ENABLE_DEPTH_SCANLINE_FILL ? depth01 : 1.0));
         markHole(pixelCoords);
         return;
     }

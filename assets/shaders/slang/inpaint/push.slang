@@ -172,7 +172,8 @@ RefineOut refineTexel(float4 current, float4 next, float4 nextLinear)
     return o;
 #else
     // Graphics-based warping, or compute warping with scanline depth filling. Color is
-    // point-sampled when refining level zero and bilinear otherwise; alpha is point-sampled.
+    // point-sampled when refining level zero and filtered by sampleCoarse otherwise; alpha is
+    // point-sampled.
     const bool needsFill = refineNeedsCoarse(current.a);
     const float3 fillRgb = pc.lod == 0 ? next.rgb : nextLinear.rgb;
     if (needsFill)
@@ -210,12 +211,59 @@ float4 sampleSkyCoarse(float2 uv)
     return weight > 1e-6 ? float4(sum / weight, 0.5) : float4(0.0, 0.0, 0.0, -1.0);
 }
 
+// Filtered sample of the coarse level for a pixel that is filled. An invalid pixel carries the
+// depth guide d_m of its footprint (pull.slang). A coarse texel that lies in front of this
+// guide by more than the tolerance (supplementary Eq. 3) belongs to an occluder; plain
+// bilinear filtering would blend its color into the hole along the silhouette. Such taps are
+// left out and the remaining weights renormalized. Where every tap is left out, the taps that
+// hold a color are filtered without the restriction; a single point-sampled texel would repeat
+// over the footprint and leave blocks in the filled region. A pixel without a depth guide, or a
+// coarse texel without a color, is filtered without the restriction.
+float4 sampleCoarse(float2 uv, float4 current, float4 next)
+{
+#if USE_DEPTH_AWARE
+    if (isInvalid(current.a) && isValid(next.a))
+    {
+        uint width, height;
+        t_Next.GetDimensions(width, height);
+        const int2   size       = int2(width, height);
+        const float2 pos        = uv * float2(size) - 0.5;
+        const int2   base       = int2(floor(pos));
+        const float2 f          = frac(pos);
+        const float  guideDepth = decodeDepth(current.a);
+        float3 sum      = float3(0.0);
+        float  weight   = 0.0;
+        float3 anySum    = float3(0.0);
+        float  anyWeight = 0.0;
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 2; ++x)
+            {
+                const float4 tap = t_Next.Load(int3(clamp(base + int2(x, y), int2(0), size - 1), 0));
+                const float  w   = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+                if (!isValid(tap.a))
+                    continue;
+                anySum += tap.rgb * w;
+                anyWeight += w;
+                if (!depthViewSeparated(decodeDepth(tap.a), guideDepth, pc.depthThreshold))
+                {
+                    sum += tap.rgb * w;
+                    weight += w;
+                }
+            }
+        if (weight > 1e-6)
+            return float4(sum / weight, next.a);
+        return anyWeight > 1e-6 ? float4(anySum / anyWeight, next.a) : next;
+    }
+#endif
+    return t_Next.SampleLevel(s_Linear, uv, 0.0);
+}
+
 [shader("fragment")]
 float4 fragmentMain(VSOutput input) : SV_Target
 {
     const float4 current    = t_Cur.Sample(s_Point, input.uv);
     const float4 next       = t_Next.Sample(s_Point, input.uv);
-    const float4 nextLinear = current.a < 0.0 ? sampleSkyCoarse(input.uv) : t_Next.Sample(s_Linear, input.uv);
+    const float4 nextLinear = current.a < 0.0 ? sampleSkyCoarse(input.uv) : sampleCoarse(input.uv, current, next);
     return refineTexel(current, next, nextLinear).color;
 }
 
@@ -234,7 +282,7 @@ void computeMain(uint3 tid: SV_DispatchThreadID)
     const float2 uv        = (float2(tid.xy) + 0.5) / float2(width, height);
     const float4 current    = u_Inplace[tid.xy];
     const float4 next       = t_Next.SampleLevel(s_Point, uv, 0.0);
-    const float4 nextLinear = current.a < 0.0 ? sampleSkyCoarse(uv) : t_Next.SampleLevel(s_Linear, uv, 0.0);
+    const float4 nextLinear = current.a < 0.0 ? sampleSkyCoarse(uv) : sampleCoarse(uv, current, next);
     const RefineOut r = refineTexel(current, next, nextLinear);
     if (r.wrote)
         u_Inplace[tid.xy] = r.color;

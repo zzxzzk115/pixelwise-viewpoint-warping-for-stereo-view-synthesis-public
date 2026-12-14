@@ -360,7 +360,8 @@ namespace pvw
                 // t_s (neighbour pair of the outlier test), outlier t_o (centre against the pair,
                 // Eq. (2)), colour t_c (bilinear sample selection). skyAware enables skybox lookup
                 // for sky-guided holes; pointSampling replaces the filtered colour by the source
-                // point sample.
+                // point sample; occlusionAware enables the source visibility test and the column
+                // search for hole guides.
                 struct PushConstants
                 {
                     float    depthSimilarityThreshold;
@@ -368,11 +369,13 @@ namespace pvw
                     float    depthDisparityThreshold4SamplingColor;
                     uint32_t skyAware;
                     uint32_t pointSampling;
+                    uint32_t occlusionAware;
                 } pushConstants {settings.depthSimilarityThreshold,
                                  settings.depthDisparityThreshold4PostFix,
                                  settings.depthDisparityThreshold4SamplingColor,
                                  settings.skyAware,
-                                 settings.pointSampling ? 1u : 0u};
+                                 settings.pointSampling ? 1u : 0u,
+                                 settings.occlusionAware ? 1u : 0u};
                 rc.device.Core().CmdSetConstants(rc.cmd, 0, &pushConstants, sizeof(pushConstants));
 
                 const VriDispatchDesc dispatch = coverDispatch(cs, warpedExtent);
@@ -401,12 +404,12 @@ namespace pvw
             vrf::LogError("ComputeWarpBackwardPass: {}", shader.error().message);
             return {};
         }
-        // Push-constant size: three depth thresholds and two integer controls.
+        // Push-constant size: three depth thresholds and three integer controls.
         auto layout = buildLayoutFromReflection(m_Device,
                                                 "ComputeWarpBackward",
                                                 {&*shader},
                                                 VriShaderStage_Compute,
-                                                sizeof(float) * 3 + sizeof(uint32_t) * 2);
+                                                sizeof(float) * 3 + sizeof(uint32_t) * 3);
         return makeComputePipeline(m_Device, *shader, std::move(layout));
     }
 

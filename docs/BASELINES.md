@@ -21,7 +21,8 @@ the cited authors.
 
 All methods read the same source color and depth, and all use the same depth-aware pull-push
 inpainting, after Gortler et al. [8] and dos Anjos et al. [9]. Splatting and iterative warping
-also share the scanline depth filling and the backward pass of our method.
+also share the scanline depth filling and the backward pass of our method, apart from the two
+steps added after the paper (see [MEASUREMENTS.md](MEASUREMENTS.md#expected-output)).
 
 ## References
 

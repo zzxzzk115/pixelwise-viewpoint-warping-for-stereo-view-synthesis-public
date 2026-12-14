@@ -39,6 +39,9 @@ namespace pvw
         bool     postfixAaDepthFix {false};  // outlier correction (Sec. IV-D)
         bool     useVisibilityBuffer {true}; // restrict sampling by source geometry identifier
         uint32_t skyAware {0};               // nonzero when the environment is rendered
+        // Source visibility test and column search for hole guides. Enabled for the pixel-wise
+        // method only; the splatting and iterative baselines keep their published behavior.
+        bool occlusionAware {false};
         // Hole mask the pass updates when skyAware is set; used only when holeMaskValid.
         FrameGraphResource holeMask {-1};
         bool               holeMaskValid {false};

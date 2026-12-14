@@ -24,6 +24,8 @@ namespace pvw
             out.postfixAaDepthFix                     = settings.disocclusion.repairSilhouetteDepth;
             out.useVisibilityBuffer                   = settings.disocclusion.visibilityBufferWarping;
             out.skyAware                              = settings.lighting.environment.enabled ? 1u : 0u;
+            out.occlusionAware =
+                settings.warp.method == WarpMethod::Compute && settings.warp.splatKernel == SplatKernel::Single;
             return out;
         }
 
