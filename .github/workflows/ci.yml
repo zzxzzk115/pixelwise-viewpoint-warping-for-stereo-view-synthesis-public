@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,7 +20,7 @@ jobs:
     name: clang-format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install clang-format 20.1.0
         run: pip install clang-format==20.1.0
@@ -39,7 +40,7 @@ jobs:
         os: [windows-2022, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The package repository contains paths longer than the Windows default limit of 260
       # characters once it is cloned below the workspace directory.
@@ -55,15 +56,6 @@ jobs:
             xorg-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgl1-mesa-dev libglu1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
 
-      # Toolset 14.44 matches a prebuilt tier of the shader system package and provides the
-      # C++23 library features the sources use.
-      - name: Setup MSVC (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-          toolset: 14.44
-
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
         with:
@@ -71,6 +63,8 @@ jobs:
           actions-cache-folder: ".xmake-cache"
           build-cache: true
 
+      # On Windows xmake finds Visual Studio itself. Toolset 14.44 matches a prebuilt tier of the
+      # shader system package and provides the C++23 library features the sources use.
       - name: Configure
         run: >-
           xmake f -y -m release

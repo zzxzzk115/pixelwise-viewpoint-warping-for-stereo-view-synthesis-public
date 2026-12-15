@@ -1,10 +1,17 @@
 # Pixel-wise Viewpoint Warping for Stereo View Synthesis
 
+[![CI](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public?sort=semver)](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/releases/latest)
+[![DOI](https://img.shields.io/badge/DOI-10.1109%2FTVCG.2026.3764782-blue)](https://doi.org/10.1109/TVCG.2026.3764782)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Paper version](https://img.shields.io/badge/paper%20version-tvcg--2026-informational)](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/tree/tvcg-2026)
+
 Source code for the paper
 
 > Kexuan Zhang, Markus Billeter, Gordon D. Love, and Rafael Kuffner dos Anjos.
 > *Pixel-wise Viewpoint Warping for Stereo View Synthesis.*
 > IEEE Transactions on Visualization and Computer Graphics.
+> [doi:10.1109/TVCG.2026.3764782](https://doi.org/10.1109/TVCG.2026.3764782)
 
 ![Both eye views synthesized from a central image](media/teaser.jpg)
 
@@ -91,7 +98,8 @@ then reproduces the method comparison of the paper.
   author  = {Zhang, Kexuan and Billeter, Markus and Love, Gordon D. and dos Anjos, Rafael Kuffner},
   title   = {Pixel-wise Viewpoint Warping for Stereo View Synthesis},
   journal = {IEEE Transactions on Visualization and Computer Graphics},
-  year    = {2026}
+  year    = {2026},
+  doi     = {10.1109/TVCG.2026.3764782}
 }
 ```
 
