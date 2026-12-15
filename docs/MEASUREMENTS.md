@@ -81,11 +81,11 @@ Expected output of the script without arguments on an NVIDIA RTX 4080 SUPER:
 | Method | PSNR (dB) | FLIP | Paper PSNR (dB) | Paper FLIP |
 | --- | --- | --- | --- | --- |
 | Mesh-based warping | 37.480 | 0.0189 | 37.334 | 0.01862 |
-| 2x2 depth splatting | 33.997 | 0.0213 | 33.886 | 0.02125 |
-| Iterative depth (single layer) | 37.108 | 0.0187 | 37.009 | 0.01878 |
+| 2x2 depth splatting | 37.868 | 0.0180 | 33.886 | 0.02125 |
+| Iterative depth (single layer) | 37.333 | 0.0184 | 37.009 | 0.01878 |
 | Ours | 38.281 | 0.0177 | 37.686 | 0.01819 |
 
-Part of the difference from the published values comes from two changes made after
+The difference from the published values comes mostly from two changes made after
 publication.
 
 - Inpainting, all methods: when a hole pixel is filled from the coarser level, coarse texels
@@ -93,12 +93,13 @@ publication.
   [`inpaint/push.slang`](../assets/shaders/slang/inpaint/push.slang)). Before the change, occluder
   color spread into the hole along silhouettes, and the script gave 37.357, 33.961, 37.104 and
   37.671 dB; after it the three baselines give 37.480, 33.997 and 37.108 dB.
-- Backward pass, our method only
-  ([`warp/warp_backward.slang`](../assets/shaders/slang/warp/warp_backward.slang)): a target pixel
-  whose back-projected point is hidden in the source view becomes a hole, and the depth guide
-  of a hole pixel is also searched along its column (`columnGuide`), so that a surface ending
-  at the hole does not spread into it. This raised our method to 38.281 dB. The baselines do
-  not use either step.
+- Backward pass ([`warp/warp_backward.slang`](../assets/shaders/slang/warp/warp_backward.slang)):
+  a target pixel whose back-projected point is hidden in the source view becomes a hole, and
+  the depth guide of a hole pixel is also searched along its column (`columnGuide`), so that a
+  surface ending at the hole does not spread into it. Both steps act on the warped depth,
+  whichever method produced it, so they apply to every method that uses the backward pass:
+  they raised our method to 38.281 dB, 2x2 depth splatting to 37.868 dB and iterative depth
+  warping to 37.333 dB. Mesh warping has no backward pass and is unchanged.
 
 The SSIM column of the script comes from the application's own metric pass and is not
 comparable with the SSIM values of the paper, which were computed from the saved images.

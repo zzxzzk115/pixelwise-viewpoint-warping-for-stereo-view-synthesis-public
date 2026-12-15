@@ -28,6 +28,12 @@ around it. This applies to every method that uses the backward pass; our method 
 there (28.127 to 28.439 dB). The viewpoint of the expected output below has no sky and is
 unchanged.
 
+The baselines use the whole backward pass. The source visibility test and the column search of
+the depth guide were at first applied to our method only, which favored it in the comparison:
+neither step depends on how the warped depth was obtained. 2x2 depth splatting and iterative
+depth warping now use both, which raises them by 3.87 dB and 0.23 dB at the viewpoint of the
+quality table.
+
 The two changes that affect the scores of the method comparison are described with its
 [expected output](MEASUREMENTS.md#expected-output).
 

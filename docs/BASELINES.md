@@ -21,8 +21,10 @@ the cited authors.
 
 All methods read the same source color and depth, and all use the same depth-aware pull-push
 inpainting, after Gortler et al. [8] and dos Anjos et al. [9]. Splatting and iterative warping
-also share the scanline depth filling and the backward pass of our method, apart from the two
-steps added after the paper (see [MEASUREMENTS.md](MEASUREMENTS.md#expected-output)).
+also share the scanline depth filling and the whole backward pass of our method, including
+the source visibility test and the column search that were added after the paper (see
+[CHANGES.md](CHANGES.md)). Mesh warping has no backward pass: it rasterizes the grid and takes
+the depth guide of a hole from the triangles stretched across it.
 
 ## References
 

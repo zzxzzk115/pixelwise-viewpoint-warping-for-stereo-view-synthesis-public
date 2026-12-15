@@ -24,8 +24,9 @@ namespace pvw
             out.postfixAaDepthFix                     = settings.disocclusion.repairSilhouetteDepth;
             out.useVisibilityBuffer                   = settings.disocclusion.visibilityBufferWarping;
             out.skyAware                              = settings.lighting.environment.enabled ? 1u : 0u;
-            out.occlusionAware =
-                settings.warp.method == WarpMethod::Compute && settings.warp.splatKernel == SplatKernel::Single;
+            // The source visibility test and the column search follow the depth warp, so 2x2
+            // splatting and iterative depth warping use them as well.
+            out.occlusionAware = true;
             return out;
         }
 
