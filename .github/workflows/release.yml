@@ -47,6 +47,19 @@ jobs:
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
             --slave /usr/bin/g++ g++ /usr/bin/g++-14
 
+      # The openxr package builds with Python. xmake takes a Python on PATH only if it can import
+      # pip, setuptools and wheel; otherwise it builds Python from source, which fails on
+      # macos-latest (_ssl).
+      - name: Setup Python (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install setuptools and wheel (macOS)
+        if: runner.os == 'macOS'
+        run: python3 -m pip install setuptools wheel
+
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
         with:
@@ -70,6 +83,8 @@ jobs:
           cp -r "$bin/assets" "dist/$package/"
           # The executable only: not the debug symbols (pvw.pdb, pvw.sym, pvw.dSYM).
           find "$bin" -maxdepth 1 -type f -name 'pvw*' ! -name '*.pdb' ! -name '*.sym' -exec cp {} "dist/$package/" \;
+          # macOS: the OpenXR loader, which the executable finds next to itself.
+          find "$bin" -maxdepth 1 -type f -name '*.dylib' -exec cp {} "dist/$package/" \;
           cp -r README.md LICENSE docs "dist/$package/"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then

@@ -83,3 +83,21 @@ target("pvw")
     end
 
     set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/pvw")
+
+    -- macOS: the OpenXR loader is a shared library. A bundled build carries it next to the binary,
+    -- which finds it through @executable_path.
+    if is_plat("macosx") and has_config("vrf_with_openxr") then
+        add_packages("openxr")
+        if bundled then
+            add_rpathdirs("@executable_path")
+            after_build(function (target)
+                local openxr = target:pkg("openxr")
+                assert(openxr, "the openxr package is unavailable")
+                local loaders = os.files(path.join(openxr:installdir(), "lib", "libopenxr_loader*.dylib"))
+                assert(#loaders > 0, "libopenxr_loader*.dylib not found in " .. openxr:installdir())
+                for _, loader in ipairs(loaders) do
+                    os.vcp(loader, target:targetdir())
+                end
+            end)
+        end
+    end

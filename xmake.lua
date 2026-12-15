@@ -131,16 +131,26 @@ for _, entry in ipairs(vrf_options) do
     option_end()
     vrf_configs[entry[2]] = has_config(name)
 end
--- macOS has no OpenXR runtime and uses the Metal backend instead of Vulkan. The platform is not
--- known yet when option defaults are evaluated, so the values are set here.
+-- macOS uses the Metal backend instead of Vulkan; OpenXR binds it through XR_KHR_metal_enable.
+-- The platform is not known yet when option defaults are evaluated, so the values are set here.
 if is_plat("macosx") then
-    vrf_configs.openxr = false
     vrf_configs.vulkan = false
     vrf_configs.metal  = true
 end
 -- vrf::net downloads a missing scene at run time (source/app/src/asset_fetch.cpp).
 vrf_configs.download = true
-add_requires("vrf v0.1.5", {configs = vrf_configs})
+-- macOS: libcurl is the system's /usr/lib/libcurl, which brings its own TLS. Without this the
+-- libcurl package (8.15 and newer) adds an OpenSSL 3 dependency, which xmake takes from Homebrew,
+-- and the binary would then load libssl from /opt/homebrew, which other Macs do not have.
+if is_plat("macosx") then
+    add_requireconfs("vrf.libcurl", {configs = {openssl = false, openssl3 = false}})
+end
+add_requires("vrf v0.1.6", {configs = vrf_configs})
+-- On macOS vrf links the OpenXR loader as a shared library. The same package is required here so
+-- that a bundled build can copy the loader next to the binary (source/app/xmake.lua).
+if is_plat("macosx") and vrf_configs.openxr then
+    add_requires("openxr", {configs = {shared = true}})
+end
 -- OpenFBX loads the ORCA Bistro FBX scene (source/app/src/fbx_loader.cpp).
 option("pvw_loader_fbx")
     set_default(not is_plat("wasm"))

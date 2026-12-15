@@ -27,8 +27,8 @@ program uses the desktop stereo rig.
 
 `--sim` skips OpenXR and always uses the desktop stereo rig, which simulates the two eyes in the
 window. Use it on a machine without a headset or simulator, and for measurements, so that an
-installed runtime is not started. The examples above pass it for that reason. The macOS build,
-which renders with Metal, has no OpenXR support and always uses the desktop rig.
+installed runtime is not started. The examples above pass it for that reason. On macOS the
+program creates its Metal device through OpenXR in the same way.
 
 ## Options
 

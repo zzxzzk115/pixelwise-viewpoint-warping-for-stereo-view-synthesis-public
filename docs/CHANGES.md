@@ -86,8 +86,9 @@ OpenXR path has been tested with a headset, and on Windows with the Meta XR Simu
 --mode vr with lateral and center warping, the three baselines and direct rendering, in both
 scenes. One of 48 runs with the simulator, Bistro with center warping, stopped with a heap
 corruption a few frames into the session; the same configuration did not fail again in 16
-further runs, nor in 10 runs on the desktop rig, and the cause is not known. The macOS build has
-no OpenXR support.
+further runs, nor in 10 runs on the desktop rig, and the cause is not known. On macOS the build
+binds its Metal device to OpenXR (vrf v0.1.6, `XR_KHR_metal_enable`); the macOS package has been
+tested on an Apple silicon MacBook Pro, with the Meta XR Simulator and with `--sim`.
 
 Closing the window while the textures are being compressed on the first run takes effect only
 when the current model is finished.

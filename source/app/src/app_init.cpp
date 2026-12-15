@@ -21,10 +21,17 @@ namespace pvw
     {
         // ---- 1. probe OpenXR before creating the device --------------------
         // The probe runs unless --sim is given, whatever the startup mode: xrCreateInstance must
-        // precede device creation (XR_KHR_vulkan_enable2 interposes it), so a run that did not
-        // probe cannot enter VR after a later switch to vr mode.
+        // precede device creation (XR_KHR_vulkan_enable2 interposes it; on macOS XR_KHR_metal_enable
+        // names the Metal device), so a run that did not probe cannot enter VR after a later switch
+        // to vr mode.
         m_XrProbed = !m_Options.forceSim;
-        m_Vr = vrf::xr::VrDriver::Probe({.applicationName = "pixelwise-viewpoint-warping", .enableXr = m_XrProbed});
+#if defined(__APPLE__)
+        constexpr bool kMetal = true;
+#else
+        constexpr bool kMetal = false;
+#endif
+        m_Vr = vrf::xr::VrDriver::Probe(
+            {.applicationName = "pixelwise-viewpoint-warping", .enableXr = m_XrProbed, .metal = kMetal});
 
         // ---- 2. window (none with --headless) ----------------------------------
         if (!m_Options.headless)
@@ -53,7 +60,8 @@ namespace pvw
 #else
         deviceDesc.validation = true;
 #endif
-        // XR must interpose Vulkan device creation; null hooks when no runtime was probed.
+        // XR interposes Vulkan device creation or names the Metal device; null when no runtime was
+        // probed.
         deviceDesc.nativeCreateInfo = m_Vr.DeviceCreateHooks();
         auto deviceResult           = vrf::RenderDevice::Create(deviceDesc);
         if (!deviceResult)

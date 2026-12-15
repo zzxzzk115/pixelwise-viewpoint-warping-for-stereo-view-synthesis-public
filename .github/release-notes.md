@@ -18,14 +18,14 @@ textures (about 2 GB).
 Run the viewer from the unpacked directory:
 
 ```
-pvw                        # Windows and Linux with an OpenXR runtime (headset or simulator)
+pvw                        # with an OpenXR runtime (headset or simulator)
 pvw --mode vr --enter-vr   # the same, rendering both eyes to the headset at once
-pvw --sim                  # without an OpenXR runtime, and on macOS
+pvw --sim                  # without an OpenXR runtime
 ```
 
-Without `--sim` the program loads the active OpenXR runtime and creates its Vulkan device through
-it; `--mode vr` then renders to the headset after Enter VR. `--sim` skips OpenXR and simulates the
-two eyes on the desktop. The macOS package renders with Metal and has no OpenXR support.
+Without `--sim` the program loads the active OpenXR runtime and creates its Vulkan device (Metal
+on macOS) through it; `--mode vr` then renders to the headset after Enter VR. `--sim` skips OpenXR
+and simulates the two eyes on the desktop.
 [docs/CLI.md](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/blob/main/docs/CLI.md) lists the options, and [docs/MEASUREMENTS.md](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/blob/main/docs/MEASUREMENTS.md)
 the measurements. The scripts that reproduce the method comparison are in the source repository and use a build from
 source.

@@ -56,6 +56,19 @@ jobs:
             xorg-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgl1-mesa-dev libglu1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
 
+      # The openxr package builds with Python. xmake takes a Python on PATH only if it can import
+      # pip, setuptools and wheel; otherwise it builds Python from source, which fails on
+      # macos-latest (_ssl).
+      - name: Setup Python (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install setuptools and wheel (macOS)
+        if: runner.os == 'macOS'
+        run: python3 -m pip install setuptools wheel
+
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
         with:
