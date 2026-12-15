@@ -55,6 +55,14 @@ pixel by construction, which is why the paper compares against the latter; the o
 for readers who want to see the trade-off. See [BASELINES.md](BASELINES.md#coarser-and-adaptive-grids) for the
 method and its cost.
 
+Switching the scene in the Controls window applies the settings of the new scene profile: the
+shadow camera, the sun, the area lights and the sky, and the camera starts at the spawn pose of
+the new scene. They used to stay those of the previous scene, so that Bistro opened from Sponza
+kept the area lights of Sponza and no sky. The profiles now also set the sky, which the Bistro
+profile draws from its environment map; `--no-sky` turns it off, the Lighting section switches
+it at run time, and an environment map that cannot be read leaves the analytic sky model instead
+of stopping the program. The method comparison is unchanged.
+
 The two changes that affect the scores of the method comparison are described with its
 [expected output](MEASUREMENTS.md#expected-output).
 

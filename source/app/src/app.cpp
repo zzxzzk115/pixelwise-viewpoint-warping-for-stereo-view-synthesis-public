@@ -16,6 +16,7 @@
 
 #include "app_time.hpp"
 #include "passes/pass_profiling.hpp"
+#include "scene_profile.hpp"
 
 namespace pvw
 {
@@ -245,6 +246,16 @@ namespace pvw
             const bool changed     = m_PendingSceneProfile != m_Options.sceneProfile;
             m_Options.sceneProfile = m_PendingSceneProfile;
             m_PendingSceneProfile.clear();
+            // The settings that belong to a scene follow the new profile, and the camera starts
+            // at its spawn pose instead of the pose given on the command line.
+            if (const SceneProfile* profile = FindSceneProfile(m_Options.sceneProfile); changed && profile)
+            {
+                static_cast<void>(ApplySceneProfile(*profile, {}, m_RenderSettings));
+                m_Options.areaLightProfile = profile->areaLightProfile;
+                m_Options.cameraPosition.reset();
+                m_Options.cameraYawDeg.reset();
+                m_Options.cameraPitchDeg.reset();
+            }
             // The scene is part of the attach key, so re-attaching the current mode reloads it.
             if (changed && m_PendingMode.empty())
                 m_PendingMode = m_ModeName;

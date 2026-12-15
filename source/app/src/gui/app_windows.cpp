@@ -239,8 +239,8 @@ namespace pvw
                 context.actions->requestSceneProfile(ids[current]);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Reloads the scene, which takes a moment.\n"
-                                  "The shadow camera and the area lights follow --scene-profile at\n"
-                                  "startup only; switching here keeps those of the previous scene.");
+                                  "The shadow camera, sun, area lights and sky follow the new profile,\n"
+                                  "and the camera starts at its spawn pose.");
         }
         // Device: the desktop simulator rig or an OpenXR headset. The buttons are shown only for
         // modes that render through the stereo rig. Startup only probes the runtime

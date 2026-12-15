@@ -32,8 +32,14 @@ The first time a scene is loaded, its textures are compressed and cached (about 
 default scene, in `%LOCALAPPDATA%\vrf` on Windows). This takes about a minute and a half, during
 which the window shows the loading progress; later runs load in about ten seconds.
 
-The Bistro views use an environment map,
+The Bistro profile draws the sky from an environment map,
 [`citrus_orchard_puresky_4k.hdr`](https://polyhaven.com/a/citrus_orchard_puresky) (Poly Haven,
-CC0), passed with `--sky --env-map <path>`. `scripts\fetch_assets.ps1 -Bistro` also downloads
-the Bistro scene (0.6 GB) and the environment map, to `assets/models/BistroOfficial` and
-`assets/textures/environment`.
+CC0), and uses the analytic sky model while the map has not been downloaded.
+`scripts\fetch_assets.ps1 -Bistro` downloads the Bistro scene (0.6 GB) and the environment map,
+to `assets/models/BistroOfficial` and `assets/textures/environment`.
+
+Each profile sets the spawn pose, the shadow camera, the sun direction, the area lights and
+whether the sky is drawn: Sponza has area lights and no sky, Bistro has sky and no area lights.
+Switching the profile in the Controls window applies those of the new scene. `--sky`, `--no-sky`,
+`--env-map` and `--area-light-profile` override them at startup, and the Lighting section of the
+Render Settings switches the sky and the lights at run time.

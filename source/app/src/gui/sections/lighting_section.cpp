@@ -8,7 +8,7 @@
 
 namespace pvw
 {
-    // Directional light and shadow map, point lights and area lights.
+    // Directional light and shadow map, sky, point lights and area lights.
     void drawLightingSection(RenderSettings& s, const RenderCaps& /*caps*/)
     {
         if (!ImGui::CollapsingHeader("Lighting", ImGuiTreeNodeFlags_DefaultOpen))
@@ -33,6 +33,15 @@ namespace pvw
                 s.shadow.mapSize = static_cast<uint32_t>(std::clamp(mapSize, 256, 16384));
             ImGui::TreePop();
         }
+        // The environment map is loaded when the mode starts; the switch takes effect at once.
+        ImGui::Checkbox("Sky", &s.lighting.environment.enabled);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Draws the distant environment where no geometry is visible, instead of\n"
+                              "leaving those pixels black. The scene profile sets the default.");
+        if (s.lighting.environment.enabled)
+            ImGui::TextDisabled("  %s",
+                                s.lighting.environment.mapPath.empty() ? "analytic sky model" :
+                                                                         s.lighting.environment.mapPath.c_str());
         if (ImGui::TreeNode("Point lights"))
         {
             ImGui::Checkbox("Enabled##PointLights", &s.lighting.pointLightsEnabled);

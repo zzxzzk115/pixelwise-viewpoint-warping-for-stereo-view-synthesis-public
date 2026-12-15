@@ -348,16 +348,19 @@ namespace pvw
                       "the illumination they cast "
                       "is unchanged");
             program.add_argument("--sky").default_value(false).implicit_value(true).help(
-                "render the distant environment "
-                "where no geometry is visible, "
-                "instead of leaving those pixels black. "
-                "It uses the analytic sky model "
-                "or the map given by --env-map");
+                "render the distant environment where no geometry is visible, instead of leaving "
+                "those pixels black. It uses the environment map of the scene profile or of "
+                "--env-map, or the analytic sky model without one. On by default for the bistro "
+                "profile");
+            program.add_argument("--no-sky")
+                .default_value(false)
+                .implicit_value(true)
+                .help("leave the pixels where no geometry is visible black, also for a profile that "
+                      "draws the sky");
             program.add_argument("--env-map")
                 .default_value(std::string {})
-                .help("equirectangular HDR environment map "
-                      "(.hdr/.exr) used by --sky. "
-                      "It is loaded once, when the mode starts");
+                .help("equirectangular HDR environment map (.hdr/.exr) for the sky, instead of that "
+                      "of the scene profile. It is loaded once, when the mode starts");
             program.add_argument("--area-light-profile")
                 .default_value(std::string {"vr"})
                 .help("rectangular area-light layout: vr (bars forming the letters VR in Sponza) | "
@@ -645,28 +648,15 @@ namespace pvw
             r.disocclusion.repairSilhouetteDepth = !program.get<bool>("--no-repair-silhouette-depth");
 
             // --- lighting ---
-            r.shadow             = profile.shadow;
-            r.lighting.direction = profile.sunDirection;
-
-            r.lighting.pointLights = makeBenchmarkPointLights(std::min(program.get<uint32_t>("--point-lights"), 128u));
-            r.lighting.pointLightsEnabled      = !r.lighting.pointLights.empty();
+            // The shadow camera, sun, area lights and sky follow the scene profile; the flags below
+            // override them.
+            if (used("--shadow-map-size"))
+                r.shadow.mapSize = program.get<uint32_t>("--shadow-map-size");
             const std::string areaLightProfile = used("--area-light-profile") ?
                                                      program.get<std::string>("--area-light-profile") :
                                                      profile.areaLightProfile;
             resolvedAreaLightProfile           = areaLightProfile;
-            if (areaLightProfile == "vr")
-                r.lighting.areaLights = makeVrAreaLights();
-            else if (areaLightProfile == "vr-sculpture")
-                r.lighting.areaLights = makeVrSculptureAreaLights();
-            else if (areaLightProfile == "vr-key")
-            {
-                r.lighting.areaLights = makeVrAreaLights();
-                const auto key        = makeSculptureKeyLight({8.6f, 1.9f, 1.9f}, {2.4f, 2.4f}, 10.0f);
-                r.lighting.areaLights.insert(r.lighting.areaLights.end(), key.begin(), key.end());
-            }
-            else if (areaLightProfile == "none")
-                r.lighting.areaLights.clear();
-            else
+            if (!ApplySceneProfile(profile, areaLightProfile, r))
             {
                 std::fprintf(stderr,
                              "[pvw] unknown --area-light-profile value: %s\n[pvw]   expected one of: "
@@ -674,8 +664,9 @@ namespace pvw
                              areaLightProfile.c_str());
                 return false;
             }
-            r.lighting.areaLightsEnabled = !r.lighting.areaLights.empty();
-            const int hiddenAreaLight    = program.get<int>("--hide-area-light");
+            r.lighting.pointLights = makeBenchmarkPointLights(std::min(program.get<uint32_t>("--point-lights"), 128u));
+            r.lighting.pointLightsEnabled = !r.lighting.pointLights.empty();
+            const int hiddenAreaLight     = program.get<int>("--hide-area-light");
             if (hiddenAreaLight < -1 || hiddenAreaLight >= static_cast<int>(r.lighting.areaLights.size()))
             {
                 std::fprintf(stderr, "[pvw] --hide-area-light index is outside the selected light profile\n");
@@ -684,11 +675,18 @@ namespace pvw
             if (hiddenAreaLight >= 0)
                 r.lighting.areaLights[static_cast<size_t>(hiddenAreaLight)].visible = false;
             r.lighting.emitterRadianceScale = program.get<float>("--emitter-radiance");
-            r.lighting.environment.enabled  = program.get<bool>("--sky");
-            r.lighting.environment.mapPath  = program.get<std::string>("--env-map");
-            r.lighting.shadows              = !program.get<bool>("--no-shadows");
-            if (used("--shadow-map-size"))
-                r.shadow.mapSize = program.get<uint32_t>("--shadow-map-size");
+            if (used("--sky") && used("--no-sky"))
+            {
+                std::fprintf(stderr, "[pvw] --sky and --no-sky are contradictory; pass one\n");
+                return false;
+            }
+            if (used("--sky"))
+                r.lighting.environment.enabled = true;
+            if (used("--no-sky"))
+                r.lighting.environment.enabled = false;
+            if (used("--env-map"))
+                r.lighting.environment.mapPath = program.get<std::string>("--env-map");
+            r.lighting.shadows = !program.get<bool>("--no-shadows");
 
             // --- post ---
             r.post.hbao = !program.get<bool>("--no-hbao");

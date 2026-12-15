@@ -104,15 +104,18 @@ namespace pvw
         {
             const std::string failure = loadOwnedTexture(envPath.c_str(), m_EnvMap);
             m_HasEnvMap               = failure.empty();
+            // The sky then uses the analytic model, so that a scene still opens before its map
+            // has been downloaded.
             if (!m_HasEnvMap)
             {
                 m_EnvMap.reset();
-                if (context.actions)
-                    context.actions->fatal(
-                        std::format("cannot read environment map '{}': {}", AssetPath(envPath), failure));
-                return false;
+                vrf::LogWarning("stereo-pipeline: cannot read environment map '{}' ({}); the sky uses the "
+                                "analytic model",
+                                AssetPath(envPath),
+                                failure);
             }
-            vrf::LogInfo("stereo-pipeline: environment map '{}'", envPath);
+            else
+                vrf::LogInfo("stereo-pipeline: environment map '{}'", envPath);
         }
 
         // Scene and lookup tables are shared between modes. The key covers the scene profile and
