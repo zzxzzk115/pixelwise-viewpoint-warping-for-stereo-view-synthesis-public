@@ -10,9 +10,10 @@ The baselines are our implementations, written for this comparison; none of them
 the cited authors.
 
 - Mesh warping draws a regular triangle grid with one vertex per source pixel (`--grid-size 1`),
-  the densest and therefore the most accurate and the most expensive setting. The adaptive
-  subdivision of Didyk et al. [6] and Schollmeyer et al. [7] is not implemented; `--grid-size`
-  selects a coarser regular grid.
+  the densest and therefore the most accurate and the most expensive setting, and the one the
+  paper was measured with. `--grid-size` selects a coarser regular grid, and `--adaptive-grid` a
+  grid that is divided only where the source depth varies (see
+  [below](#coarser-and-adaptive-grids)).
 - 2x2 depth splatting writes each source depth to a fixed 2x2 footprint and is otherwise the
   forward pass of our method.
 - Iterative depth warping uses the fixed-point inversion of [4] with the bounded search of [5].
@@ -31,6 +32,41 @@ also share the scanline depth filling and the whole backward pass of our method,
 the source visibility test and the column search that were added after the paper (see
 [CHANGES.md](CHANGES.md)). Mesh warping has no backward pass: it rasterizes the grid and takes
 the depth guide of a hole from the triangles stretched across it.
+
+## Coarser and adaptive grids
+
+The paper compares against the grid with one vertex per source pixel, the most accurate setting
+of mesh warping. Two coarser settings are available for readers who want to see what a cheaper
+grid costs in accuracy; neither can be more accurate than the 1:1 grid, because the depth inside
+a cell is interpolated between its corners.
+
+- `--grid-size <n>` draws a regular grid with cells of *n* x *n* source pixels (1 to 16).
+- `--adaptive-grid`, added after the paper, divides the grid only where the source depth varies,
+  after the adaptive subdivision of Didyk et al. [6]. A quadtree over the source image, with
+  cells of up to `--grid-size` pixels (a power of two, 16 by default), is divided wherever the
+  depth range inside a cell would move its content by more than `--adaptive-grid-tolerance`
+  target pixels relative to each other (default 0.5), down to one pixel. Three compute passes
+  build a depth-range pyramid and select the cells
+  ([`warp/adaptive_grid_select.slang`](../assets/shaders/slang/warp/adaptive_grid_select.slang));
+  the cells are then drawn in one indirect draw. A vertex that lies inside the edge of a larger
+  neighbouring cell is placed on that edge, so the grid has no cracks. With a tolerance of 0
+  every cell is divided and the image is identical to that of the 1:1 grid. The cells are drawn
+  in the order in which the select pass appends them, which can change from run to run; where
+  two cells cover a pixel at the same depth, the image can then differ in single pixels by one
+  level. The hybrid warping of Schollmeyer et al. [7] is not implemented.
+
+The quality script lists both, at grid sizes 2, 4, 8 and 16, after the methods of the paper
+(see [MEASUREMENTS.md](MEASUREMENTS.md#expected-output)).
+
+Time of the warp itself in ms, without inpainting, in the lateral setting of the quality script
+(*s* = 0.35): the grid passes for mesh warping, and the forward pass, depth filling and backward
+pass for our method. The values are from an NVIDIA RTX 4090 Laptop GPU and indicate the
+relation between the settings, not the timings of the paper.
+
+| Viewpoint | 1:1 | 1:2 | 1:4 | 1:8 | 1:16 | Adaptive 1:2 | Adaptive 1:4 | Adaptive 1:8 | Adaptive 1:16 | Ours |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `sculpture-a`, 3234 x 3826 | 8.97 | 3.45 | 1.02 | 0.77 | 0.65 | 6.85 | 3.89 | 3.19 | 3.00 | 1.59 |
+| `teaser`, 1600 x 1600 | 1.81 | 0.70 | 0.20 | 0.11 | 0.09 | 1.44 | 0.69 | 0.44 | 0.40 | 0.25 |
 
 ## References
 

@@ -9,6 +9,11 @@
 #   PSNR_dB   PSNR of the saved 8-bit images (display RGB), the measure used in the paper
 #   SSIM, FLIP, Hole_px   reported by the application for the same frame; Hole_px is the number
 #                         of pixels the method left to inpainting
+#   Grid_cells_pct        mesh warping only: grid cells drawn, in percent of the cells of the grid
+#                         with one vertex per source pixel
+# After the four methods of the paper the table lists mesh warping with coarser grids: a regular
+# grid with cells of 2, 4, 8 and 16 source pixels, and an adaptive grid whose largest cells have
+# those sizes. The first row, "1:1 grid", is the mesh baseline of the paper.
 # The images are kept in results/ as BMP files.
 #
 # For figures and web pages the script also writes
@@ -225,11 +230,44 @@ function Invoke-Batch($Batch, [string] $What, [string] $File) {
 }
 
 $methods = @(
-    @{ Name = 'Mesh-based warping';             Key = 'mesh';      Args = @('--warp-method', 'graphics') },
+    @{ Name = 'Mesh-based warping (1:1 grid)';  Key = 'mesh';      Args = @('--warp-method', 'graphics') },
     @{ Name = '2x2 depth splatting';            Key = 'splat2x2';  Args = @('--warp-method', 'compute', '--splat-kernel', 'corner2x2') },
     @{ Name = 'Iterative depth (single layer)'; Key = 'iterative'; Args = @('--warp-method', 'iterative') },
     @{ Name = 'Ours';                           Key = 'ours';      Args = @('--warp-method', 'compute') }
 )
+# Mesh warping with coarser grids, by grid size in source pixels: the regular grid with cells of
+# that size, then the adaptive grid whose largest cells have that size. These rows follow the
+# four methods of the paper.
+$gridSizes = '2', '4', '8', '16'
+foreach ($size in $gridSizes) {
+    $methods += @{ Name = "Mesh-based warping (1:$size grid)"; Key = "mesh_grid_$size"
+                   Args = @('--warp-method', 'graphics', '--grid-size', $size) }
+}
+foreach ($size in $gridSizes) {
+    $methods += @{ Name = "Mesh-based warping (adaptive grid up to 1:$size)"; Key = "mesh_adaptive_$size"
+                   Args = @('--warp-method', 'graphics', '--adaptive-grid', '--grid-size', $size) }
+}
+
+# Grid size of a mesh warping run, from its log: the cells drawn and their share of the 1:1 grid.
+# Returns $null for the other methods. The 1:1 grid runs first and sets the reference count.
+$fullGridCells = 0
+function Get-GridSize($Method, $Log) {
+    if ($Method.Key -eq 'mesh' -or $Method.Key -like 'mesh_grid_*') {
+        $m = $Log | Select-String 'GraphicsWarpPass: grid (\d+)x(\d+)' | Select-Object -Last 1
+        if (-not $m) { throw "no grid size in the log of '$($Method.Name)'" }
+        $g = $m.Matches[0].Groups
+        $cells = ([long]$g[1].Value - 1) * ([long]$g[2].Value - 1)
+        if ($Method.Key -eq 'mesh') { $script:fullGridCells = $cells }
+        return @{ Cells = $cells; Percent = [Math]::Round(100.0 * $cells / $script:fullGridCells, 2) }
+    }
+    if ($Method.Key -like 'mesh_adaptive_*') {
+        $m = $Log | Select-String 'adaptive grid (\d+) cells, (\S+)% of' | Select-Object -Last 1
+        if (-not $m) { throw "no adaptive grid size in the log of '$($Method.Name)'" }
+        $g = $m.Matches[0].Groups
+        return @{ Cells = [long]$g[1].Value; Percent = [double]$g[2].Value }
+    }
+    return $null
+}
 
 # Intermediate images the application writes in the same run with --dump-intermediates. Mesh
 # warping rasterizes the grid directly, so it has no forward depth projection and no depth filling.
@@ -299,7 +337,7 @@ function Get-Settings($View) {
 }
 
 # Adds the runs of the lateral setting of one viewpoint: the target eye rendered directly and
-# synthesized with the four methods. Write-Viewpoint writes the table and the JSON file afterwards.
+# synthesized with every method. Write-Viewpoint writes the table and the JSON file afterwards.
 function Add-Viewpoint($Batch, $View, [string] $outDir) {
     $common = Get-ViewArguments $View
     $midDir = Join-Path $outDir 'intermediate'
@@ -331,12 +369,14 @@ function Write-Viewpoint($Batch, $Plan) {
         $hole  = Get-Quality $logs.HoleLog $m.Name
         $own   = [ImageCompare]::MaskCount((Join-Path $midDir "$($m.Key)_hole_mask.bmp"))
         $psnr = [ImageCompare]::Psnr($image, $truth).ToString('F3', [cultureinfo]::InvariantCulture)
+        $grid = Get-GridSize $m $log
         $rows += [pscustomobject]@{
-            Method  = $m.Name
-            PSNR_dB = $psnr
-            SSIM    = $g[2].Value
-            FLIP    = $g[1].Value
-            Hole_px = $own
+            Method         = $m.Name
+            PSNR_dB        = $psnr
+            SSIM           = $g[2].Value
+            FLIP           = $g[1].Value
+            Hole_px        = $own
+            Grid_cells_pct = $(if ($grid) { $grid.Percent.ToString('F2', [cultureinfo]::InvariantCulture) } else { '' })
         }
 
         $files = [ordered]@{ result = "$($m.Key).bmp" }
@@ -346,7 +386,7 @@ function Write-Viewpoint($Batch, $Plan) {
         }
         if ($files.Count -lt 4) { throw "pvw did not save the intermediate images of '$($m.Name)'" }
 
-        $entries += [ordered]@{
+        $entry = [ordered]@{
             key          = $m.Key
             name         = $m.Name
             psnr_db      = [double]$psnr
@@ -356,8 +396,10 @@ function Write-Viewpoint($Batch, $Plan) {
             hole_psnr_db = [double]$hole[5].Value
             hole_ssim    = [double]$hole[4].Value
             hole_flip    = [double]$hole[3].Value
-            images       = $files
         }
+        if ($grid) { $entry.grid_cells = $grid.Cells; $entry.grid_cells_percent = $grid.Percent }
+        $entry.images = $files
+        $entries += $entry
     }
 
     $csv = Join-Path $outDir 'quality_table.csv'
@@ -456,8 +498,10 @@ function Write-CenterViewpoint($Batch, $Plan) {
                 hole_psnr_db = [double]$hole[5].Value
                 hole_ssim    = [double]$hole[4].Value
                 hole_flip    = [double]$hole[3].Value
-                images       = $files
             }
+            $grid = Get-GridSize $m $log
+            if ($grid) { $eyes[$eye].grid_cells = $grid.Cells; $eyes[$eye].grid_cells_percent = $grid.Percent }
+            $eyes[$eye].images = $files
         }
         $entries += [ordered]@{ key = $m.Key; name = $m.Name; eyes = $eyes }
     }

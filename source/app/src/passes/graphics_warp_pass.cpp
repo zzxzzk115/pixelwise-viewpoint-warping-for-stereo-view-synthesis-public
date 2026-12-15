@@ -31,6 +31,11 @@ namespace pvw
     namespace
     {
         constexpr VriFormat kGraphicsWarpDepthFormat = VriFormat_D32_SFLOAT;
+
+        // Calls of addPass with an unchanged adaptive grid after which its cell count is copied
+        // and read. The distance between the two exceeds the number of frames in flight.
+        constexpr uint32_t kCellCopyCall = 8;
+        constexpr uint32_t kCellReadCall = 16;
     } // namespace
 
     GraphicsWarpPass::~GraphicsWarpPass()
@@ -44,6 +49,57 @@ namespace pvw
         {
             m_Device.Core().DestroyBuffer(m_IndexBuffer);
         }
+        if (m_CellReadback)
+        {
+            m_Device.Core().DestroyBuffer(m_CellReadback);
+        }
+    }
+
+    // Logs the size of the adaptive grid once per source extent and tolerance: the number of
+    // cells drawn and their share of the cells of the grid with one vertex per source pixel.
+    void
+    GraphicsWarpPass::reportAdaptiveCells(const vrf::Extent2D source, const uint32_t maxCell, const float tolerance)
+    {
+        if (m_CellWidth != source.width || m_CellHeight != source.height || m_CellTolerance != tolerance ||
+            m_CellMax != maxCell)
+        {
+            m_CellWidth     = source.width;
+            m_CellHeight    = source.height;
+            m_CellTolerance = tolerance;
+            m_CellMax       = maxCell;
+            m_CellCalls     = 0;
+        }
+        if (m_CellCalls <= kCellReadCall)
+            ++m_CellCalls;
+        if (m_CellReadback == nullptr)
+        {
+            const VriBufferDesc desc {
+                .size           = sizeof(VriDrawDesc),
+                .usage          = VriBufferUsage_TransferDst,
+                .memoryLocation = VriMemoryLocation_HostReadback,
+            };
+            if (!vrf::Succeeded(m_Device.Core().CreateBuffer(m_Device.Handle(), &desc, &m_CellReadback)))
+            {
+                m_CellReadback = nullptr;
+                return;
+            }
+        }
+        if (m_CellCalls != kCellReadCall)
+            return;
+        const auto* args =
+            static_cast<const VriDrawDesc*>(m_Device.Core().MapBuffer(m_CellReadback, 0, sizeof(VriDrawDesc)));
+        if (args == nullptr)
+            return;
+        const uint64_t full = static_cast<uint64_t>(source.width - 1) * (source.height - 1);
+        vrf::LogInfo(
+            "GraphicsWarp: adaptive grid {} cells, {:.2f}% of the {} cells of the 1:1 grid (cells up to {} px, "
+            "tolerance {} px)",
+            args->instanceNum,
+            100.0 * args->instanceNum / static_cast<double>(std::max<uint64_t>(full, 1)),
+            full,
+            maxCell,
+            tolerance);
+        m_Device.Core().UnmapBuffer(m_CellReadback);
     }
 
     // Builds the index buffer of the grid: one triangle strip per grid row, separated by the
@@ -153,11 +209,15 @@ namespace pvw
                                                const FrameGraphResource    color,
                                                const FrameGraphResource    depth,
                                                const vrf::Extent2D         targetExtent,
-                                               const GraphicsWarpSettings& settings)
+                                               const GraphicsWarpSettings& settings,
+                                               const AdaptiveGridData&     adaptive)
     {
         const auto colorDesc = fg.getDescriptor<vrf::fg::FrameGraphTexture>(color);
         const auto srcExtent = colorDesc.extent;
-        const auto gridSize  = std::max(settings.gridSize, 1u);
+        // The adaptive grid has one-pixel cells where it is divided fully, so the edge-length
+        // threshold and the vertex spacing are those of grid size 1.
+        const bool useAdaptive = settings.adaptive && adaptive.cells >= 0 && adaptive.levels >= 0;
+        const auto gridSize    = useAdaptive ? 1u : std::max(settings.gridSize, 1u);
 
         for (auto it = m_RetiredIndexBuffers.begin(); it != m_RetiredIndexBuffers.end();)
         {
@@ -173,7 +233,9 @@ namespace pvw
             }
         }
 
-        if (m_ImageWidth != srcExtent.width || m_ImageHeight != srcExtent.height || m_GridSize != gridSize)
+        // The adaptive grid needs no index buffer.
+        if (!useAdaptive &&
+            (m_ImageWidth != srcExtent.width || m_ImageHeight != srcExtent.height || m_GridSize != gridSize))
         {
             m_ImageWidth  = srcExtent.width;
             m_ImageHeight = srcExtent.height;
@@ -183,7 +245,11 @@ namespace pvw
 
         const auto warpBlock = blackboard.get<WarpUniformData>().warpMatrixBlock;
 
-        const PipelineDesc desc {kWarpedFormat, settings.depthAware};
+        if (useAdaptive)
+            reportAdaptiveCells(srcExtent, settings.adaptiveMaxCell, settings.adaptiveTolerance);
+        const bool copyCells = useAdaptive && m_CellReadback != nullptr && m_CellCalls == kCellCopyCall;
+
+        const PipelineDesc desc {kWarpedFormat, settings.depthAware, useAdaptive};
         const auto         vs = m_Shaders.resolve("warp/warp_grid", vrf::ShaderStage::Vertex, keywordsFor(desc));
         if (!vs)
         {
@@ -215,6 +281,11 @@ namespace pvw
                                  .type        = vrf::fg::TextureRead::Type::SampledImage,
                                  .imageAspect = vrf::fg::ImageAspect::Depth,
                              });
+                if (useAdaptive)
+                {
+                    builder.read(adaptive.cells, shaderVar(*vs, "s_Cells"));
+                    builder.read(adaptive.levels, shaderVar(*vs, "s_Level"));
+                }
 
                 data.warped = builder.create<vrf::fg::FrameGraphTexture>(
                     "GraphicsWarped",
@@ -242,11 +313,18 @@ namespace pvw
                                                .clearValue  = vrf::fg::ClearValue::One,
                                            });
             },
-            [this, settings, gridSize, desc, targetExtent, sampler = shaderVar(*fs, "s_Linear").location](
-                const GraphicsWarpData&, FrameGraphPassResources&, void* ctx) {
+            [this,
+             settings,
+             gridSize,
+             desc,
+             targetExtent,
+             adaptive,
+             copyCells,
+             sampler = shaderVar(*fs, "s_Linear").location](
+                const GraphicsWarpData&, FrameGraphPassResources& resources, void* ctx) {
                 auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
 
-                if (!m_IndexBuffer || m_IndexCount == 0 || !m_MeshValid)
+                if (!desc.adaptive && (!m_IndexBuffer || m_IndexCount == 0 || !m_MeshValid))
                 {
                     return;
                 }
@@ -260,10 +338,20 @@ namespace pvw
                 // Set before BindPipeline, which commits the descriptor set. Linear filtering,
                 // because interpolated source coordinates fall between texel centres.
                 rc.SetSampler(sampler.set, sampler.binding, rc.samplers["linearClamp"]);
+                // The cell buffer is read by the vertex stage and supplies the draw arguments.
+                vrf::fg::Buffer* cells = nullptr;
+                if (desc.adaptive)
+                {
+                    cells = resources.get<vrf::fg::FrameGraphBuffer>(adaptive.cells).buffer;
+                    rc.TransitionBuffer(*cells,
+                                        {VriAccess_IndirectBufferRead | VriAccess_ShaderResourceStorageRead,
+                                         VriPipelineStage_DrawIndirect | VriPipelineStage_VertexShader});
+                }
                 rc.BeginRendering();
                 rc.BindPipeline(pipeline);
 
-                rc.device.Core().CmdSetIndexBuffer(rc.cmd, m_IndexBuffer, 0, VriIndexType_UInt32);
+                if (!desc.adaptive)
+                    rc.device.Core().CmdSetIndexBuffer(rc.cmd, m_IndexBuffer, 0, VriIndexType_UInt32);
 
                 // gridSize: source pixels per grid cell. sideLenThreshold: longest edge, in target
                 // NDC, that a warped triangle may have before it counts as a disocclusion.
@@ -282,10 +370,24 @@ namespace pvw
                                  settings.skyAware};
                 rc.device.Core().CmdSetConstants(rc.cmd, 0, &pushConstants, sizeof(pushConstants));
 
-                const VriDrawIndexedDesc draw {.indexNum = m_IndexCount, .instanceNum = 1};
-                rc.device.Core().CmdDrawIndexed(rc.cmd, &draw);
+                if (desc.adaptive)
+                {
+                    rc.device.Core().CmdDrawIndirect(rc.cmd, cells->Handle(), 0, 1, sizeof(VriDrawDesc));
+                }
+                else
+                {
+                    const VriDrawIndexedDesc draw {.indexNum = m_IndexCount, .instanceNum = 1};
+                    rc.device.Core().CmdDrawIndexed(rc.cmd, &draw);
+                }
 
                 rc.EndRendering();
+
+                if (copyCells)
+                {
+                    rc.TransitionBuffer(*cells, {VriAccess_CopySourceRead, VriPipelineStage_Transfer});
+                    const VriBufferCopyDesc copy {.srcOffset = 0, .dstOffset = 0, .size = sizeof(VriDrawDesc)};
+                    rc.device.Core().CmdCopyBuffer(rc.cmd, m_CellReadback, cells->Handle(), &copy);
+                }
             });
     }
 
@@ -295,6 +397,7 @@ namespace pvw
     {
         return {
             {"USE_DEPTH_AWARE", desc.depthAware ? 1u : 0u},
+            {"ADAPTIVE_GRID", desc.adaptive ? 1u : 0u},
         };
     }
 
@@ -333,10 +436,12 @@ namespace pvw
             .SetPolygonMode(VriPolygonMode_Fill)
             .SetDepthTest(true, true, VriCompareOp_Less)
             .SetDepthStencilFormat(kGraphicsWarpDepthFormat)
-            .AddColorAttachment(colorFormat)
+            .AddColorAttachment(colorFormat);
+        if (desc.adaptive)
+            builder.SetTopology(VriPrimitiveTopology_TriangleList);
+        else
             // Primitive restart separates the strips of consecutive grid rows.
-            .SetTopology(VriPrimitiveTopology_TriangleStrip)
-            .SetPrimitiveRestart(true);
+            builder.SetTopology(VriPrimitiveTopology_TriangleStrip).SetPrimitiveRestart(true);
 
         auto pipeline = builder.Build(m_Device);
         if (!pipeline)

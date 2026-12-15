@@ -274,6 +274,12 @@ namespace pvw
             // instead of using the value above. A fixed NDC length changes meaning with gridSize
             // and render resolution. Passing --side-len-threshold turns this off.
             bool autoSideLen {true};
+            // Graphics warping only: divide the grid where the source depth varies instead of
+            // using the regular grid (AdaptiveGridPass). gridSize is then the largest cell, and
+            // adaptiveGridTolerance the disparity range, in target pixels, up to which a cell is
+            // kept whole.
+            bool  adaptiveGrid {false};
+            float adaptiveGridTolerance {0.5f};
         } warp;
 
         struct Inpaint

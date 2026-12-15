@@ -231,7 +231,18 @@ namespace pvw
             program.add_argument("--grid-size")
                 .default_value(1u)
                 .scan<'i', uint32_t>()
-                .help("graphics warp: source pixels per grid cell, 1..16");
+                .help("graphics warp: source pixels per grid cell, 1..16; with --adaptive-grid the largest "
+                      "cell, a power of two (default 16)");
+            program.add_argument("--adaptive-grid")
+                .default_value(false)
+                .implicit_value(true)
+                .help("graphics warp: divide the grid where the source depth varies, down to one pixel, "
+                      "and keep cells of up to --grid-size pixels elsewhere, instead of the regular grid");
+            program.add_argument("--adaptive-grid-tolerance")
+                .default_value(0.5f)
+                .scan<'g', float>()
+                .help("graphics warp with --adaptive-grid: disparity range, in target pixels, up to which a "
+                      "cell is kept whole");
             program.add_argument("--side-len-threshold")
                 .default_value(0.0f)
                 .scan<'g', float>()
@@ -577,6 +588,10 @@ namespace pvw
                 // sideLenThreshold is derived per frame from the grid size and the render extent
                 // unless --side-len-threshold sets it below.
             }
+            r.warp.adaptiveGrid = program.get<bool>("--adaptive-grid");
+            if (r.warp.adaptiveGrid && !used("--grid-size"))
+                r.warp.gridSize = 16;
+            r.warp.adaptiveGridTolerance = std::max(program.get<float>("--adaptive-grid-tolerance"), 0.0f);
             if (used("--side-len-threshold"))
             {
                 setF("--side-len-threshold", r.warp.sideLenThreshold);

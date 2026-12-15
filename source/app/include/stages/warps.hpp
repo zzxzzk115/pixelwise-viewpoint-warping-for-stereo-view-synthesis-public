@@ -48,5 +48,7 @@ namespace pvw
         // Produces the hole mask for the hole-masked metrics, as HoleMaskSnapshotPass does for
         // the compute warp.
         std::unique_ptr<GraphicsHoleMaskPass> m_HoleMask;
+        // Selects the cells of the adaptive grid (--adaptive-grid).
+        std::unique_ptr<AdaptiveGridPass> m_Adaptive;
     };
 } // namespace pvw

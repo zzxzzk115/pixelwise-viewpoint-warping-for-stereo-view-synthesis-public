@@ -1,8 +1,9 @@
 // Graphics-based (mesh) warping, the rasterization baseline of the paper (supplementary Sec. 4),
 // after Mark, McMillan, Bishop, "Post-rendering 3D warping", Symposium on Interactive 3D
-// Graphics, 1997. The grid is regular; adaptive subdivision (Didyk et al., "Adaptive image-space
-// stereo view synthesis", 2010; Schollmeyer et al., "Efficient hybrid image warping for high
-// frame-rate stereoscopic rendering", 2017) is not implemented.
+// Graphics, 1997. The grid is regular, or with ADAPTIVE_GRID divided where the source depth
+// varies, after Didyk et al., "Adaptive image-space stereo view synthesis", 2010. The hybrid
+// warping of Schollmeyer et al., "Efficient hybrid image warping for high frame-rate
+// stereoscopic rendering", 2017, is not implemented.
 //
 // A triangular grid over the source image, one vertex every gridSize source pixels, is drawn
 // with its vertices displaced by the forward projection F. The geometry stage measures the
@@ -19,13 +20,22 @@
 //   -1           sky-guided hole
 // Pixels not covered by any triangle keep the clear value of the target. Without
 // USE_DEPTH_AWARE valid fragments store 0 and stretched ones 1.
+//
+// With ADAPTIVE_GRID the regular grid is replaced by the quadtree cells that the adaptive_grid
+// stages select: larger cells where the source depth is nearly constant, one-pixel cells
+// elsewhere. Each cell is one instance of two triangles.
 import vsh;
+import adaptive_grid_common;
 
 [VshKeyword("USE_DEPTH_AWARE", "bool", "permute", "global")]
+[VshKeyword("ADAPTIVE_GRID", "bool", "permute", "global")]
 void __vsh_meta() {}
 
 #ifndef USE_DEPTH_AWARE
 #define USE_DEPTH_AWARE 0
+#endif
+#ifndef ADAPTIVE_GRID
+#define ADAPTIVE_GRID 0
 #endif
 
 struct WarpBlock
@@ -38,6 +48,10 @@ struct WarpBlock
 [[vk::binding(0, 1)]] Texture2D t_Color;
 [[vk::binding(1, 1)]] Texture2D t_Depth;
 [[vk::binding(2, 1)]] SamplerState s_Linear;
+#if ADAPTIVE_GRID
+[[vk::binding(3, 1)]] StructuredBuffer<uint> s_Cells; // draw arguments, then the cells
+[[vk::binding(4, 1)]] StructuredBuffer<uint> s_Level; // quadtree level of each one-pixel cell
+#endif
 
 struct PushConstants
 {
@@ -59,6 +73,8 @@ struct VSOutput
     float2 srcUv : TEXCOORD0;
     // Normalized depth in the source view.
     float refDepth : TEXCOORD1;
+    // Edge length of the grid cell in units of the regular grid's cell.
+    float cellSize : TEXCOORD2;
 };
 
 struct GSOutput
@@ -82,8 +98,9 @@ int2 gridCells()
 
 int2 gridExtent() { return gridCells() + int2(1, 1); }
 
-// Reads the source depth at a grid vertex and projects the vertex into the target view.
-VSOutput warpGridPoint(float2 gridCoord, int2 cells)
+// Projects a grid vertex into the target view, with the source depth at the vertex or, where
+// the vertex lies on the edge of a larger cell, the depth given in `edgeDepth` (negative: none).
+VSOutput warpGridPoint(float2 gridCoord, int2 cells, float edgeDepth = -1.0, float cellSize = 1.0)
 {
     uint width = 0, height = 0;
     t_Color.GetDimensions(width, height);
@@ -95,10 +112,11 @@ VSOutput warpGridPoint(float2 gridCoord, int2 cells)
 
     const int2 srcPixel = clamp(int2(round(srcPos)), int2(0, 0), int2(int(width) - 1, int(height) - 1));
 
-    const float depth = t_Depth.Load(int3(srcPixel, 0)).r;
+    const float depth = edgeDepth >= 0.0 ? edgeDepth : t_Depth.Load(int3(srcPixel, 0)).r;
 
     VSOutput o;
     o.refDepth = depth;
+    o.cellSize = cellSize;
     // The NDC position below is derived from this texture coordinate, so the projected vertex
     // and the color sampled at it refer to the same source position.
     o.srcUv = (srcPos + 0.5) / float2(float(width), float(height));
@@ -126,6 +144,49 @@ VSOutput warpGridPoint(float2 gridCoord, int2 cells)
     return o;
 }
 
+#if ADAPTIVE_GRID
+// Depth of the grid vertex v where it lies inside an edge of a larger cell, negative otherwise.
+// Such a vertex takes the depth interpolated between the two ends of that edge, so that it stays
+// on the edge after warping and the smaller cells on its other side leave no gap. Of several
+// larger cells the largest decides: the ends of the edges of the others lie on its edge too.
+float edgeDepthAt(int2 v, int2 cells)
+{
+    float depth = -1.0;
+    uint  best = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const int2 n = v - int2(i & 1, i >> 1); // the four one-pixel cells around v
+        if (any(n < 0) || any(n >= cells)) continue;
+        const uint level = s_Level[n.y * cells.x + n.x];
+        if (level <= best) continue;
+        const int  size = 1 << level;
+        const int2 origin = (n >> level) << level;
+        const int2 rel = v - origin;
+        const bool2 onLine = (rel == int2(0, 0)) || (rel == int2(size, size));
+        if (onLine.x == onLine.y) continue; // a corner of that cell
+        const int2 a = onLine.x ? int2(v.x, origin.y) : int2(origin.x, v.y);
+        const int2 b = onLine.x ? int2(v.x, origin.y + size) : int2(origin.x + size, v.y);
+        const float t = float(onLine.x ? rel.y : rel.x) / float(size);
+        depth = lerp(t_Depth.Load(int3(a, 0)).r, t_Depth.Load(int3(b, 0)).r, t);
+        best = level;
+    }
+    return depth;
+}
+
+// One instance per cell, six vertices in the winding of the regular grid's strips.
+[shader("vertex")]
+VSOutput vertexMain(uint vertexId: SV_VertexID, uint instanceId: SV_InstanceID)
+{
+    static const int2 kCorners[6] = {int2(0, 0), int2(0, 1), int2(1, 0), int2(1, 0), int2(0, 1), int2(1, 1)};
+    uint width = 0, height = 0;
+    t_Color.GetDimensions(width, height);
+    const int2 cells = int2(int(width) - 1, int(height) - 1);
+    const uint cell = s_Cells[kCellListStart + instanceId];
+    const int  size = 1 << cellLevel(cell);
+    const int2 v = cellOrigin(cell) + kCorners[vertexId % 6] * size;
+    return warpGridPoint(float2(v), cells, edgeDepthAt(v, cells), float(size));
+}
+#else
 // The grid has no vertex buffer; the grid coordinate is derived from SV_VertexID.
 [shader("vertex")]
 VSOutput vertexMain(uint vertexId: SV_VertexID)
@@ -134,6 +195,7 @@ VSOutput vertexMain(uint vertexId: SV_VertexID)
     const int2 pixelCoords = int2(int(vertexId) % verts.x, int(vertexId) / verts.x);
     return warpGridPoint(float2(pixelCoords), verts - int2(1, 1));
 }
+#endif
 
 
 // Classifies each triangle as valid or stretched and remaps its depth accordingly.
@@ -145,7 +207,8 @@ void geometryMain(triangle VSOutput input[3], inout TriangleStream<GSOutput> out
                                  max(length(input[0].clipPos.xy - input[2].clipPos.xy),
                                      length(input[1].clipPos.xy - input[2].clipPos.xy)));
 
-    const bool valid = maxSideLen <= pc.sideLenThreshold;
+    // The threshold is that of the regular grid's cell; a larger cell is longer at rest.
+    const bool valid = maxSideLen <= pc.sideLenThreshold * input[0].cellSize;
 
     // A stretched triangle takes the depth of its farthest vertex as the guide.
     const float maxDepth = max(input[0].clipPos.z, max(input[1].clipPos.z, input[2].clipPos.z));

@@ -4,6 +4,7 @@
 #include "stages/warps.hpp"
 
 #include <algorithm>
+#include <bit>
 
 #include <vrf/core/log.hpp>
 
@@ -22,6 +23,19 @@ namespace pvw
                                        settings.warp.sideLenThreshold;
             out.depthAware       = settings.inpaint.depthAware;
             out.skyAware         = settings.lighting.environment.enabled ? 1u : 0u;
+            // With the adaptive grid the grid size is the largest cell, a power of two. At 1 no cell
+            // can be kept whole, which is the regular grid.
+            out.adaptiveMaxCell   = std::bit_floor(std::min(out.gridSize, 16u));
+            out.adaptive          = settings.warp.adaptiveGrid && out.adaptiveMaxCell >= 2;
+            out.adaptiveTolerance = settings.warp.adaptiveGridTolerance;
+            if (out.adaptive)
+            {
+                // The adaptive grid has one-pixel cells where it is divided fully, so the
+                // edge-length threshold is that of grid size 1.
+                out.gridSize = 1;
+                if (settings.warp.autoSideLen)
+                    out.sideLenThreshold = autoSideLenThreshold(1, extent.width, extent.height);
+            }
             return out;
         }
 
@@ -55,12 +69,14 @@ namespace pvw
     {
         m_Pass     = std::make_unique<GraphicsWarpPass>(context.device, context.shaders);
         m_HoleMask = std::make_unique<GraphicsHoleMaskPass>(context.device, context.shaders);
+        m_Adaptive = std::make_unique<AdaptiveGridPass>(context.device, context.shaders);
     }
 
     void GraphicsWarp::detach()
     {
         m_Pass.reset();
         m_HoleMask.reset();
+        m_Adaptive.reset();
     }
 
     WarpResult GraphicsWarp::addPasses(const WarpContext& ctx)
@@ -72,8 +88,16 @@ namespace pvw
 
         const auto settings = makeSettings(ctx.settings, ctx.extent);
         reportThreshold(settings, ctx.extent, ctx.settings.warp.autoSideLen);
-        const auto result =
-            m_Pass->addPass(ctx.fg, ctx.blackboard, ctx.reference.color, ctx.reference.depth, ctx.extent, settings);
+        AdaptiveGridData adaptive;
+        if (settings.adaptive)
+            adaptive = m_Adaptive->addPass(ctx.fg,
+                                           ctx.blackboard,
+                                           ctx.reference.depth,
+                                           ctx.extent,
+                                           settings.adaptiveMaxCell,
+                                           settings.adaptiveTolerance);
+        const auto result = m_Pass->addPass(
+            ctx.fg, ctx.blackboard, ctx.reference.color, ctx.reference.depth, ctx.extent, settings, adaptive);
         if (ctx.debug)
         {
             ctx.debug->warped   = result.warped;

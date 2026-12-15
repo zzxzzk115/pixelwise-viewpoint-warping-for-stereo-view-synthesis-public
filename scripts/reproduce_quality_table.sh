@@ -10,6 +10,11 @@
 #   PSNR_dB   PSNR of the saved 8-bit images (display RGB), the measure used in the paper
 #   SSIM, FLIP, Hole_px   reported by the application for the same frame; Hole_px is the number
 #                         of pixels the method left to inpainting
+#   Grid_cells_pct        mesh warping only: grid cells drawn, in percent of the cells of the grid
+#                         with one vertex per source pixel
+# After the four methods of the paper the table lists mesh warping with coarser grids: a regular
+# grid with cells of 2, 4, 8 and 16 source pixels, and an adaptive grid whose largest cells have
+# those sizes. The first row, "1:1 grid", is the mesh baseline of the paper.
 # The images are kept in results/ as BMP files.
 #
 # For figures and web pages the script also writes
@@ -262,12 +267,51 @@ run_batch() {
     rm -f "$batch_file" "$log"
 }
 
-names=('Mesh-based warping' '2x2 depth splatting' 'Iterative depth (single layer)' 'Ours')
+names=('Mesh-based warping (1:1 grid)' '2x2 depth splatting' 'Iterative depth (single layer)' 'Ours')
 keys=(mesh splat2x2 iterative ours)
 methods=('--warp-method graphics'
          '--warp-method compute --splat-kernel corner2x2'
          '--warp-method iterative'
          '--warp-method compute')
+# Mesh warping with coarser grids, by grid size in source pixels: the regular grid with cells of
+# that size, then the adaptive grid whose largest cells have that size. These rows follow the
+# four methods of the paper.
+for size in 2 4 8 16; do
+    names+=("Mesh-based warping (1:$size grid)")
+    keys+=("mesh_grid_$size")
+    methods+=("--warp-method graphics --grid-size $size")
+done
+for size in 2 4 8 16; do
+    names+=("Mesh-based warping (adaptive grid up to 1:$size)")
+    keys+=("mesh_adaptive_$size")
+    methods+=("--warp-method graphics --adaptive-grid --grid-size $size")
+done
+
+# grid_size <key> <cells of the 1:1 grid> <log>: grid size of a mesh warping run, from its log, as
+# "<cells> <percent>": the cells drawn and their share of the grid with one vertex per source
+# pixel. Prints nothing for the other methods. The 1:1 grid runs first; its count is the
+# reference of the rows after it.
+grid_size() {
+    local log="$3"
+    local size cells
+    case "$1" in
+        mesh | mesh_grid_*)
+            size="$(sed -n 's/.*GraphicsWarpPass: grid \([0-9]*\)x\([0-9]*\).*/\1 \2/p' "$log" | tail -n 1)"
+            [ -n "$size" ] || { echo "no grid size in the log of $1" >&2; exit 1; }
+            cells="$(awk -v s="$size" 'BEGIN { split(s, a, " "); print (a[1] - 1) * (a[2] - 1) }')"
+            if [ "$1" = mesh ]; then
+                echo "$cells 100.00"
+            else
+                awk -v c="$cells" -v f="$2" 'BEGIN { printf "%d %.2f\n", c, 100 * c / f }'
+            fi
+            ;;
+        mesh_adaptive_*)
+            size="$(sed -n 's/.*adaptive grid \([0-9]*\) cells, \([0-9.]*\)% of.*/\1 \2/p' "$log" | tail -n 1)"
+            [ -n "$size" ] || { echo "no adaptive grid size in the log of $1" >&2; exit 1; }
+            echo "$size"
+            ;;
+    esac
+}
 
 # Intermediate images the application writes in the same run with --dump-intermediates. Mesh
 # warping rasterizes the grid directly, so it has no forward depth projection and no depth filling.
@@ -350,16 +394,17 @@ quality_values() {
 }
 
 # add_methods <logs> <directory> <suffix> <intermediate directory> <panel> <mask> <description>
-# <arguments...>: adds the runs of the four methods, which leave per method key the log of the run
+# <arguments...>: adds the runs of every method, which leave per method key the log of the run
 # that produced its image as <logs>/<key>.log and the log with the scores over the shared hole
-# region as <logs>/<key>.hole.log. The methods run first, each with its own mask; the union of
-# their masks is written to <mask>. They are then scored once more over it.
+# region as <logs>/<key>.hole.log. The methods of the paper run first, each with its own mask; the
+# union of their masks is written to <mask>. They are then scored once more over it, and the other
+# methods over it directly.
 add_methods() {
     local logs="$1" dir="$2" suffix="$3" mid="$4" panel="$5" mask="$6" what="$7"
     shift 7
     local i key masks=()
     mkdir -p "$logs"
-    for i in "${!names[@]}"; do
+    for i in 0 1 2 3; do
         key="${keys[$i]}"
         rm -f "$mid/${key}${suffix}_"*.bmp
         # shellcheck disable=SC2086  # the method arguments are split on purpose
@@ -370,9 +415,16 @@ add_methods() {
     add_union "$mask" "${masks[@]}"
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
-        # shellcheck disable=SC2086
-        add_run "$what: ${names[$i]}, shared hole region" '' "$panel" "$logs/$key.hole.log" "$@" ${methods[$i]} \
-                --hole-mask "$mask"
+        if [ "$i" -lt 4 ]; then
+            # shellcheck disable=SC2086
+            add_run "$what: ${names[$i]}, shared hole region" '' "$panel" "$logs/$key.hole.log" "$@" ${methods[$i]} \
+                    --hole-mask "$mask"
+        else
+            rm -f "$mid/${key}${suffix}_"*.bmp
+            # shellcheck disable=SC2086
+            add_run "$what: ${names[$i]}" "$dir/${key}${suffix}.bmp" "$panel" "$logs/$key.log $logs/$key.hole.log" \
+                    "$@" ${methods[$i]} --hole-mask "$mask" --dump-intermediates "$mid/${key}${suffix}_"
+        fi
     done
 }
 
@@ -380,7 +432,7 @@ add_methods() {
 paper_keys_json() { printf '["%s", "%s", "%s", "%s"]' "${keys[0]}" "${keys[1]}" "${keys[2]}" "${keys[3]}"; }
 
 # add_viewpoint <row> <directory>: adds the runs of the lateral setting of one viewpoint, the
-# target eye rendered directly and synthesized with the four methods. write_viewpoint writes the
+# target eye rendered directly and synthesized with every method. write_viewpoint writes the
 # table and the JSON file afterwards.
 add_viewpoint() {
     local id="${1%%|*}" out_dir="$2"
@@ -403,7 +455,7 @@ write_viewpoint() {
 
     local csv="$out_dir/quality_table.csv"
     local json="$out_dir/quality_table.json"
-    echo '"Method","PSNR_dB","SSIM","FLIP","Hole_px"' >"$csv"
+    echo '"Method","PSNR_dB","SSIM","FLIP","Hole_px","Grid_cells_pct"' >"$csv"
     # psnr_db is computed from the saved images; the hole_* scores are the application's figures
     # over the shared hole region, hole_px is the count of the method's own holes.
     {
@@ -413,7 +465,8 @@ write_viewpoint() {
         printf '  "hole_region": {"image": "hole_mask.bmp", "px": %s, "methods": %s},\n  "methods": [\n' \
                "$mask_px" "$(paper_keys_json)"
     } >"$json"
-    local i key image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
+    local i key image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file grid
+    local full_cells=1
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
         image="$out_dir/$key.bmp"
@@ -423,7 +476,10 @@ write_viewpoint() {
         read -r _ _ hole_flip hole_ssim hole_psnr _ <<<"$values"
         holes="$(mask_count "$out_dir/intermediate/${key}_hole_mask.bmp")"
         score="$(psnr "$image" "$truth")"
-        echo "\"${names[$i]}\",\"$score\",\"$ssim\",\"$flip\",\"$holes\"" >>"$csv"
+        grid="$(grid_size "$key" "$full_cells" "$logs/$key.log")"
+        [ "$key" != mesh ] || full_cells="${grid% *}"
+        echo "\"${names[$i]}\",\"$score\",\"$ssim\",\"$flip\",\"$holes\",\"${grid#* }\"" >>"$csv"
+        [ -z "$grid" ] || grid="\"grid_cells\": ${grid% *}, \"grid_cells_percent\": ${grid#* }, "
 
         images="\"result\": \"$key.bmp\""
         count=0
@@ -436,8 +492,8 @@ write_viewpoint() {
         [ "$count" -ge 3 ] || { echo "pvw did not save the intermediate images of '${names[$i]}'" >&2; exit 1; }
 
         [ "$i" -eq 0 ] || echo ',' >>"$json"
-        printf '    {"key": "%s", "name": "%s", "psnr_db": %s, "ssim": %s, "flip": %s, "hole_px": %s, "hole_psnr_db": %s, "hole_ssim": %s, "hole_flip": %s, "images": {%s}}' \
-               "$key" "${names[$i]}" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$images" >>"$json"
+        printf '    {"key": "%s", "name": "%s", "psnr_db": %s, "ssim": %s, "flip": %s, "hole_px": %s, "hole_psnr_db": %s, "hole_ssim": %s, "hole_flip": %s, %s"images": {%s}}' \
+               "$key" "${names[$i]}" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$grid" "$images" >>"$json"
     done
     printf '\n  ]\n}\n' >>"$json"
     rm -f "$logs"/*.log
@@ -477,7 +533,7 @@ print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half)
     add_run "$id, center: center view" "$dir/center_view.bmp" 'Center reference' "$dir/.logs_left/center_view.log" \
             "${common[@]}" "${center_warp[@]}" ${methods[3]}
 
-    # Each eye has its own shared hole region, from the four methods for that eye.
+    # Each eye has its own shared hole region, from the methods of the paper for that eye.
     local eye panel
     for eye in left right; do
         panel=Right
@@ -507,7 +563,8 @@ write_center() {
         printf '  "hole_region": {"left": {"image": "hole_mask_left.bmp", "px": %s}, "right": {"image": "hole_mask_right.bmp", "px": %s}, "methods": %s},\n  "methods": [\n' \
                "$mask_left" "$mask_right" "$(paper_keys_json)"
     } >"$json"
-    local i key logs image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file eye
+    local i key logs image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file grid eye
+    local full_cells=1
     echo 'Method, eye: PSNR_dB, Hole_px'
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
@@ -522,6 +579,9 @@ write_center() {
             read -r _ _ hole_flip hole_ssim hole_psnr _ <<<"$values"
             holes="$(mask_count "$dir/intermediate/${key}_${eye}_hole_mask.bmp")"
             score="$(psnr "$image" "$dir/ground_truth_$eye.bmp")"
+            grid="$(grid_size "$key" "$full_cells" "$logs/$key.log")"
+            [ "$key" != mesh ] || full_cells="${grid% *}"
+            [ -z "$grid" ] || grid="\"grid_cells\": ${grid% *}, \"grid_cells_percent\": ${grid#* }, "
             echo "${names[$i]}, $eye: $score, $holes"
 
             images="\"result\": \"${key}_$eye.bmp\""
@@ -535,8 +595,8 @@ write_center() {
             [ "$count" -ge 3 ] || { echo "pvw did not save the intermediate images of '${names[$i]}', $eye eye" >&2; exit 1; }
 
             [ "$eye" = left ] || printf ', ' >>"$json"
-            printf '"%s": {"psnr_db": %s, "ssim": %s, "flip": %s, "hole_px": %s, "hole_psnr_db": %s, "hole_ssim": %s, "hole_flip": %s, "images": {%s}}' \
-                   "$eye" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$images" >>"$json"
+            printf '"%s": {"psnr_db": %s, "ssim": %s, "flip": %s, "hole_px": %s, "hole_psnr_db": %s, "hole_ssim": %s, "hole_flip": %s, %s"images": {%s}}' \
+                   "$eye" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$grid" "$images" >>"$json"
         done
         printf '}}' >>"$json"
     done

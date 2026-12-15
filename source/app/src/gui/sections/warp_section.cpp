@@ -64,6 +64,13 @@ namespace pvw
         }
         else
         {
+            ImGui::Checkbox("Adaptive grid", &s.warp.adaptiveGrid);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Divides the grid where the source depth varies and keeps\n"
+                                  "cells of up to the grid size elsewhere (a power of two;\n"
+                                  "at grid size 1 this is the regular grid).");
+            if (s.warp.adaptiveGrid)
+                ImGui::SliderFloat("Adaptive tolerance (px)", &s.warp.adaptiveGridTolerance, 0.0f, 4.0f);
             int gridSize = static_cast<int>(s.warp.gridSize);
             if (ImGui::SliderInt("Grid size", &gridSize, 1, 16))
                 s.warp.gridSize = static_cast<uint32_t>(gridSize);
