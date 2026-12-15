@@ -14,7 +14,9 @@
 #                         with one vertex per source pixel
 # After the four methods of the paper the table lists mesh warping with coarser grids: a regular
 # grid with cells of 2, 4, 8 and 16 source pixels, and an adaptive grid whose largest cells have
-# those sizes. The first row, "1:1 grid", is the mesh baseline of the paper.
+# those sizes, divided by the depth range of a cell (Didyk et al. 2010) or by the collinearity of
+# its pixels (Schollmeyer et al. 2017). The first row, "1:1 grid", is the mesh baseline of the
+# paper.
 # The images are kept in results/ as BMP files.
 #
 # For figures and web pages the script also writes
@@ -274,17 +276,22 @@ methods=('--warp-method graphics'
          '--warp-method iterative'
          '--warp-method compute')
 # Mesh warping with coarser grids, by grid size in source pixels: the regular grid with cells of
-# that size, then the adaptive grid whose largest cells have that size. These rows follow the
-# four methods of the paper.
+# that size, then the adaptive grid whose largest cells have that size, with each of its two
+# criteria. These rows follow the four methods of the paper.
 for size in 2 4 8 16; do
     names+=("Mesh-based warping (1:$size grid)")
     keys+=("mesh_grid_$size")
     methods+=("--warp-method graphics --grid-size $size")
 done
 for size in 2 4 8 16; do
-    names+=("Mesh-based warping (adaptive grid up to 1:$size)")
+    names+=("Mesh-based warping (depth-range adaptive grid up to 1:$size)")
     keys+=("mesh_adaptive_$size")
     methods+=("--warp-method graphics --adaptive-grid --grid-size $size")
+done
+for size in 2 4 8 16; do
+    names+=("Mesh-based warping (collinearity adaptive grid up to 1:$size)")
+    keys+=("mesh_collinear_$size")
+    methods+=("--warp-method graphics --adaptive-grid --adaptive-grid-criterion collinear --grid-size $size")
 done
 
 # grid_size <key> <cells of the 1:1 grid> <log>: grid size of a mesh warping run, from its log, as
@@ -305,7 +312,7 @@ grid_size() {
                 awk -v c="$cells" -v f="$2" 'BEGIN { printf "%d %.2f\n", c, 100 * c / f }'
             fi
             ;;
-        mesh_adaptive_*)
+        mesh_adaptive_* | mesh_collinear_*)
             size="$(sed -n 's/.*adaptive grid \([0-9]*\) cells, \([0-9.]*\)% of.*/\1 \2/p' "$log" | tail -n 1)"
             [ -n "$size" ] || { echo "no adaptive grid size in the log of $1" >&2; exit 1; }
             echo "$size"

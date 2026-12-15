@@ -28,6 +28,7 @@ namespace pvw
             out.adaptiveMaxCell   = std::bit_floor(std::min(out.gridSize, 16u));
             out.adaptive          = settings.warp.adaptiveGrid && out.adaptiveMaxCell >= 2;
             out.adaptiveTolerance = settings.warp.adaptiveGridTolerance;
+            out.adaptiveCollinear = settings.warp.adaptiveGridCollinear;
             if (out.adaptive)
             {
                 // The adaptive grid has one-pixel cells where it is divided fully, so the
@@ -95,7 +96,8 @@ namespace pvw
                                            ctx.reference.depth,
                                            ctx.extent,
                                            settings.adaptiveMaxCell,
-                                           settings.adaptiveTolerance);
+                                           settings.adaptiveTolerance,
+                                           settings.adaptiveCollinear);
         const auto result = m_Pass->addPass(
             ctx.fg, ctx.blackboard, ctx.reference.color, ctx.reference.depth, ctx.extent, settings, adaptive);
         if (ctx.debug)

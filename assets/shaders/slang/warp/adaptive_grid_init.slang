@@ -1,4 +1,5 @@
-// Adaptive grid of the mesh warping baseline, stage 1 of 3: level 1 of the depth-range pyramid.
+// Adaptive grid of the mesh warping baseline, depth-range criterion, stage 1 of 3: level 1 of
+// the depth-range pyramid.
 //
 // The grid is divided where the source depth varies, after the adaptive subdivision of Didyk et
 // al., "Adaptive image-space stereo view synthesis", Vision, Modeling, and Visualization, 2010.
@@ -8,7 +9,7 @@ import vsh;
 import adaptive_grid_common;
 
 [[vk::binding(0, 0)]] Texture2D<float> t_Depth;
-[[vk::binding(1, 0)]] RWStructuredBuffer<float2> s_Range;
+[[vk::binding(1, 0)]] RWStructuredBuffer<float2> s_Pyramid;
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint> s_Cells;
 [[vk::push_constant]] AdaptiveGridConstants pc;
 
@@ -32,5 +33,5 @@ void computeMain(uint3 tid : SV_DispatchThreadID)
             const float d = t_Depth.Load(int3(q * 2 + int2(x, y), 0));
             range = float2(min(range.x, d), max(range.y, d));
         }
-    s_Range[pc.outputOffset + q.y * pc.outputSize.x + q.x] = range;
+    s_Pyramid[pc.outputOffset + q.y * pc.outputSize.x + q.x] = range;
 }

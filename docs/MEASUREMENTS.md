@@ -59,7 +59,8 @@ the same images as a separate process.
 
 After those four methods the table lists mesh warping with coarser grids: the regular grid with
 cells of 2, 4, 8 and 16 source pixels (`--grid-size`), and the
-[adaptive grid](BASELINES.md#coarser-and-adaptive-grids) whose largest cells have those sizes. The first
+[adaptive grid](BASELINES.md#coarser-and-adaptive-grids) whose largest cells have those sizes, with
+the depth-range and the collinearity criterion. The first
 row, "1:1 grid", is the mesh baseline of the paper, with one vertex per source pixel.
 For the mesh rows the column `Grid_cells_pct` (`grid_cells` and `grid_cells_percent` in the JSON
 file) gives the number of grid cells drawn, in percent of the cells of the 1:1 grid.
@@ -83,7 +84,7 @@ and the intermediate views of the application follow the left eye instead of the
 
 ### Expected output
 
-Expected output of the script without arguments on an NVIDIA RTX 4080 SUPER:
+Expected output of the script without arguments, measured on an NVIDIA RTX 4090 Laptop GPU:
 
 | Method | PSNR (dB) | FLIP | Grid cells (%) | Paper PSNR (dB) | Paper FLIP |
 | --- | --- | --- | --- | --- | --- |
@@ -95,15 +96,22 @@ Expected output of the script without arguments on an NVIDIA RTX 4080 SUPER:
 | Mesh-based warping (1:4 grid) | 35.524 | 0.0213 | 6.26 | | |
 | Mesh-based warping (1:8 grid) | 34.205 | 0.0232 | 1.57 | | |
 | Mesh-based warping (1:16 grid) | 33.044 | 0.0259 | 0.39 | | |
-| Mesh-based warping (adaptive grid up to 1:2) | 37.484 | 0.0189 | 29.90 | | |
-| Mesh-based warping (adaptive grid up to 1:4) | 37.483 | 0.0189 | 14.40 | | |
-| Mesh-based warping (adaptive grid up to 1:8) | 37.482 | 0.0189 | 11.28 | | |
-| Mesh-based warping (adaptive grid up to 1:16) | 37.482 | 0.0190 | 10.81 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:2) | 37.484 | 0.0189 | 29.90 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:4) | 37.483 | 0.0189 | 14.40 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:8) | 37.482 | 0.0189 | 11.28 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:16) | 37.482 | 0.0190 | 10.81 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:2) | 37.490 | 0.0189 | 28.24 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:4) | 37.489 | 0.0189 | 11.84 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:8) | 37.489 | 0.0189 | 8.57 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:16) | 37.489 | 0.0189 | 8.14 | | |
 
 The rows with coarser grids were not part of the paper, which compares against the 1:1 grid.
-A coarser regular grid loses accuracy everywhere. The adaptive grid keeps one-pixel cells
-wherever the depth range of a cell exceeds its tolerance of half a target pixel, so its scores
-stay close to those of the 1:1 grid.
+A coarser regular grid loses accuracy everywhere. The adaptive grids keep one-pixel cells
+wherever a cell may not be kept whole at a tolerance of half a target pixel, so their scores
+stay close to those of the 1:1 grid. The collinearity criterion keeps planar cells whole at any
+slant and draws fewer cells than the depth-range criterion here; at the viewpoint
+`bistro-balcony-near`, close to slanted surfaces, it draws 4.99% of the cells of the 1:1 grid
+at the largest cell size, against 20.41%.
 
 The difference from the published values comes mostly from two changes made after
 publication.

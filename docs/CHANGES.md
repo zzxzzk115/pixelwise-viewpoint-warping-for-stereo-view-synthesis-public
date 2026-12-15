@@ -48,7 +48,8 @@ literally (each step replaces the bound instead of intersecting it with the prev
 did not change any score we measured.
 
 Mesh warping can use an adaptive grid. `--adaptive-grid` divides the grid only where the source
-depth varies, after Didyk et al.; the regular grid with one vertex per source pixel, which the
+depth varies, by the depth range of a cell (Didyk et al.) or by the collinearity of its pixels
+(Schollmeyer et al.); the regular grid with one vertex per source pixel, which the
 paper was measured with, stays the default. An adaptive grid is less accurate than a vertex per
 pixel by construction, which is why the paper compares against the latter; the option is there
 for readers who want to see the trade-off. See [BASELINES.md](BASELINES.md#coarser-and-adaptive-grids) for the

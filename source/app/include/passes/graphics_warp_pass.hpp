@@ -31,6 +31,7 @@ namespace pvw
         bool     adaptive {false};
         uint32_t adaptiveMaxCell {16};
         float    adaptiveTolerance {0.5f};
+        bool     adaptiveCollinear {false}; // collinearity criterion instead of the depth range
     };
 
     struct GraphicsWarpData
@@ -120,7 +121,7 @@ namespace pvw
 
         // Adaptive grid: the cell count is copied to m_CellReadback once the grid has been drawn
         // for kCellCopyCall calls with the same extent and tolerance, and logged a few calls later.
-        void reportAdaptiveCells(vrf::Extent2D source, uint32_t maxCell, float tolerance);
+        void reportAdaptiveCells(vrf::Extent2D source, uint32_t maxCell, float tolerance, bool collinear);
 
         VriBuffer* m_CellReadback {nullptr};
         uint32_t   m_CellCalls {0};
@@ -128,5 +129,6 @@ namespace pvw
         uint32_t   m_CellHeight {0};
         float      m_CellTolerance {-1.0f};
         uint32_t   m_CellMax {0};
+        bool       m_CellCollinear {false};
     };
 } // namespace pvw

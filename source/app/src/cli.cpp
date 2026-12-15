@@ -241,8 +241,13 @@ namespace pvw
             program.add_argument("--adaptive-grid-tolerance")
                 .default_value(0.5f)
                 .scan<'g', float>()
-                .help("graphics warp with --adaptive-grid: disparity range, in target pixels, up to which a "
-                      "cell is kept whole");
+                .help("graphics warp with --adaptive-grid: error, in target pixels, up to which a cell is "
+                      "kept whole");
+            program.add_argument("--adaptive-grid-criterion")
+                .default_value(std::string {"depth-range"})
+                .choices("depth-range", "collinear")
+                .help("graphics warp with --adaptive-grid: keep a cell whole by its depth range (Didyk et al. "
+                      "2010) or by the collinearity of its pixels (Schollmeyer et al. 2017)");
             program.add_argument("--side-len-threshold")
                 .default_value(0.0f)
                 .scan<'g', float>()
@@ -592,6 +597,7 @@ namespace pvw
             if (r.warp.adaptiveGrid && !used("--grid-size"))
                 r.warp.gridSize = 16;
             r.warp.adaptiveGridTolerance = std::max(program.get<float>("--adaptive-grid-tolerance"), 0.0f);
+            r.warp.adaptiveGridCollinear = program.get<std::string>("--adaptive-grid-criterion") == "collinear";
             if (used("--side-len-threshold"))
             {
                 setF("--side-len-threshold", r.warp.sideLenThreshold);

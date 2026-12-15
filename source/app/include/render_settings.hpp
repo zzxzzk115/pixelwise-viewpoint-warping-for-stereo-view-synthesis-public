@@ -276,10 +276,12 @@ namespace pvw
             bool autoSideLen {true};
             // Graphics warping only: divide the grid where the source depth varies instead of
             // using the regular grid (AdaptiveGridPass). gridSize is then the largest cell, and
-            // adaptiveGridTolerance the disparity range, in target pixels, up to which a cell is
-            // kept whole.
+            // adaptiveGridTolerance, in target pixels, the error up to which a cell is kept whole.
+            // The criterion is the depth range of a cell (Didyk et al. 2010), or with
+            // adaptiveGridCollinear the collinearity of its pixels (Schollmeyer et al. 2017).
             bool  adaptiveGrid {false};
             float adaptiveGridTolerance {0.5f};
+            bool  adaptiveGridCollinear {false};
         } warp;
 
         struct Inpaint

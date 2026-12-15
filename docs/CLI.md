@@ -25,7 +25,7 @@ Frequently used options (`xmake run pvw --help` lists all of them):
 | `--warp-mode none \| left-to-right \| right-to-left \| center` | Direct stereo, lateral warping, or center warping |
 | `--warp-method compute \| graphics \| iterative` | Our method or a baseline |
 | `--wider-reference <s>` | Source widening *s* |
-| `--grid-size <n>`, `--adaptive-grid`, `--adaptive-grid-tolerance <px>` | Mesh warping: source pixels per grid cell; with `--adaptive-grid` the largest cell of a grid that is divided where the source depth varies (see [BASELINES.md](BASELINES.md#coarser-and-adaptive-grids)) |
+| `--grid-size <n>`, `--adaptive-grid`, `--adaptive-grid-tolerance <px>`, `--adaptive-grid-criterion depth-range\|collinear` | Mesh warping: source pixels per grid cell; with `--adaptive-grid` the largest cell of a grid that is divided where the source depth varies, by the depth range of a cell or the collinearity of its pixels (see [BASELINES.md](BASELINES.md#coarser-and-adaptive-grids)) |
 | `--center-alpha <a>` | Center-view field-of-view factor (Table I) |
 | `--headset-profile valve-index \| pimax-crystal \| pimax-8kx` | Per-eye resolution and projection of a headset |
 | `--no-depth-filling`, `--no-repair-silhouette-depth`, `--point-sampling` | Component ablations |

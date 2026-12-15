@@ -13,7 +13,9 @@
 #                         with one vertex per source pixel
 # After the four methods of the paper the table lists mesh warping with coarser grids: a regular
 # grid with cells of 2, 4, 8 and 16 source pixels, and an adaptive grid whose largest cells have
-# those sizes. The first row, "1:1 grid", is the mesh baseline of the paper.
+# those sizes, divided by the depth range of a cell (Didyk et al. 2010) or by the collinearity of
+# its pixels (Schollmeyer et al. 2017). The first row, "1:1 grid", is the mesh baseline of the
+# paper.
 # The images are kept in results/ as BMP files.
 #
 # For figures and web pages the script also writes
@@ -236,16 +238,21 @@ $methods = @(
     @{ Name = 'Ours';                           Key = 'ours';      Args = @('--warp-method', 'compute') }
 )
 # Mesh warping with coarser grids, by grid size in source pixels: the regular grid with cells of
-# that size, then the adaptive grid whose largest cells have that size. These rows follow the
-# four methods of the paper.
+# that size, then the adaptive grid whose largest cells have that size, with each of its two
+# criteria. These rows follow the four methods of the paper.
 $gridSizes = '2', '4', '8', '16'
 foreach ($size in $gridSizes) {
     $methods += @{ Name = "Mesh-based warping (1:$size grid)"; Key = "mesh_grid_$size"
                    Args = @('--warp-method', 'graphics', '--grid-size', $size) }
 }
 foreach ($size in $gridSizes) {
-    $methods += @{ Name = "Mesh-based warping (adaptive grid up to 1:$size)"; Key = "mesh_adaptive_$size"
+    $methods += @{ Name = "Mesh-based warping (depth-range adaptive grid up to 1:$size)"; Key = "mesh_adaptive_$size"
                    Args = @('--warp-method', 'graphics', '--adaptive-grid', '--grid-size', $size) }
+}
+foreach ($size in $gridSizes) {
+    $methods += @{ Name = "Mesh-based warping (collinearity adaptive grid up to 1:$size)"; Key = "mesh_collinear_$size"
+                   Args = @('--warp-method', 'graphics', '--adaptive-grid', '--adaptive-grid-criterion', 'collinear',
+                            '--grid-size', $size) }
 }
 
 # Grid size of a mesh warping run, from its log: the cells drawn and their share of the 1:1 grid.
@@ -260,7 +267,7 @@ function Get-GridSize($Method, $Log) {
         if ($Method.Key -eq 'mesh') { $script:fullGridCells = $cells }
         return @{ Cells = $cells; Percent = [Math]::Round(100.0 * $cells / $script:fullGridCells, 2) }
     }
-    if ($Method.Key -like 'mesh_adaptive_*') {
+    if ($Method.Key -like 'mesh_adaptive_*' -or $Method.Key -like 'mesh_collinear_*') {
         $m = $Log | Select-String 'adaptive grid (\d+) cells, (\S+)% of' | Select-Object -Last 1
         if (-not $m) { throw "no adaptive grid size in the log of '$($Method.Name)'" }
         $g = $m.Matches[0].Groups

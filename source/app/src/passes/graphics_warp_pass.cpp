@@ -55,14 +55,17 @@ namespace pvw
         }
     }
 
-    // Logs the size of the adaptive grid once per source extent and tolerance: the number of
+    // Logs the size of the adaptive grid once per source extent and setting: the number of
     // cells drawn and their share of the cells of the grid with one vertex per source pixel.
-    void
-    GraphicsWarpPass::reportAdaptiveCells(const vrf::Extent2D source, const uint32_t maxCell, const float tolerance)
+    void GraphicsWarpPass::reportAdaptiveCells(const vrf::Extent2D source,
+                                               const uint32_t      maxCell,
+                                               const float         tolerance,
+                                               const bool          collinear)
     {
         if (m_CellWidth != source.width || m_CellHeight != source.height || m_CellTolerance != tolerance ||
-            m_CellMax != maxCell)
+            m_CellMax != maxCell || m_CellCollinear != collinear)
         {
+            m_CellCollinear = collinear;
             m_CellWidth     = source.width;
             m_CellHeight    = source.height;
             m_CellTolerance = tolerance;
@@ -93,12 +96,13 @@ namespace pvw
         const uint64_t full = static_cast<uint64_t>(source.width - 1) * (source.height - 1);
         vrf::LogInfo(
             "GraphicsWarp: adaptive grid {} cells, {:.2f}% of the {} cells of the 1:1 grid (cells up to {} px, "
-            "tolerance {} px)",
+            "tolerance {} px, {})",
             args->instanceNum,
             100.0 * args->instanceNum / static_cast<double>(std::max<uint64_t>(full, 1)),
             full,
             maxCell,
-            tolerance);
+            tolerance,
+            collinear ? "collinearity" : "depth range");
         m_Device.Core().UnmapBuffer(m_CellReadback);
     }
 
@@ -246,7 +250,8 @@ namespace pvw
         const auto warpBlock = blackboard.get<WarpUniformData>().warpMatrixBlock;
 
         if (useAdaptive)
-            reportAdaptiveCells(srcExtent, settings.adaptiveMaxCell, settings.adaptiveTolerance);
+            reportAdaptiveCells(
+                srcExtent, settings.adaptiveMaxCell, settings.adaptiveTolerance, settings.adaptiveCollinear);
         const bool copyCells = useAdaptive && m_CellReadback != nullptr && m_CellCalls == kCellCopyCall;
 
         const PipelineDesc desc {kWarpedFormat, settings.depthAware, useAdaptive};

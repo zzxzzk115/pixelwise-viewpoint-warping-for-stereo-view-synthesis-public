@@ -1,9 +1,9 @@
 // Graphics-based (mesh) warping, the rasterization baseline of the paper (supplementary Sec. 4),
 // after Mark, McMillan, Bishop, "Post-rendering 3D warping", Symposium on Interactive 3D
 // Graphics, 1997. The grid is regular, or with ADAPTIVE_GRID divided where the source depth
-// varies, after Didyk et al., "Adaptive image-space stereo view synthesis", 2010. The hybrid
-// warping of Schollmeyer et al., "Efficient hybrid image warping for high frame-rate
-// stereoscopic rendering", 2017, is not implemented.
+// varies, by the depth-range criterion of Didyk et al., "Adaptive image-space stereo view
+// synthesis", 2010, or the collinearity criterion of Schollmeyer et al., "Efficient hybrid image
+// warping for high frame-rate stereoscopic rendering", 2017 (see adaptive_grid_select).
 //
 // A triangular grid over the source image, one vertex every gridSize source pixels, is drawn
 // with its vertices displaced by the forward projection F. The geometry stage measures the

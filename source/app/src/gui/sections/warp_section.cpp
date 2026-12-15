@@ -70,7 +70,14 @@ namespace pvw
                                   "cells of up to the grid size elsewhere (a power of two;\n"
                                   "at grid size 1 this is the regular grid).");
             if (s.warp.adaptiveGrid)
+            {
                 ImGui::SliderFloat("Adaptive tolerance (px)", &s.warp.adaptiveGridTolerance, 0.0f, 4.0f);
+                ImGui::Checkbox("Collinearity criterion", &s.warp.adaptiveGridCollinear);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Keeps a cell whole where its pixels form a connected, nearly\n"
+                                      "planar surface (Schollmeyer et al. 2017) instead of where its\n"
+                                      "depth range is small (Didyk et al. 2010).");
+            }
             int gridSize = static_cast<int>(s.warp.gridSize);
             if (ImGui::SliderInt("Grid size", &gridSize, 1, 16))
                 s.warp.gridSize = static_cast<uint32_t>(gridSize);

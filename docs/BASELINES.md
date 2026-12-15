@@ -41,19 +41,36 @@ grid costs in accuracy; neither can be more accurate than the 1:1 grid, because 
 a cell is interpolated between its corners.
 
 - `--grid-size <n>` draws a regular grid with cells of *n* x *n* source pixels (1 to 16).
-- `--adaptive-grid`, added after the paper, divides the grid only where the source depth varies,
-  after the adaptive subdivision of Didyk et al. [6]. A quadtree over the source image, with
-  cells of up to `--grid-size` pixels (a power of two, 16 by default), is divided wherever the
-  depth range inside a cell would move its content by more than `--adaptive-grid-tolerance`
-  target pixels relative to each other (default 0.5), down to one pixel. Three compute passes
-  build a depth-range pyramid and select the cells
+- `--adaptive-grid`, added after the paper, divides the grid only where the source depth varies.
+  A quadtree over the source image, with cells of up to `--grid-size` pixels (a power of two, 16
+  by default), is divided down to one pixel wherever a cell may not be kept whole. Three compute
+  passes build a pyramid over the cells and select them
   ([`warp/adaptive_grid_select.slang`](../assets/shaders/slang/warp/adaptive_grid_select.slang));
   the cells are then drawn in one indirect draw. A vertex that lies inside the edge of a larger
-  neighbouring cell is placed on that edge, so the grid has no cracks. With a tolerance of 0
-  every cell is divided and the image is identical to that of the 1:1 grid. The cells are drawn
-  in the order in which the select pass appends them, which can change from run to run; where
-  two cells cover a pixel at the same depth, the image can then differ in single pixels by one
-  level. The hybrid warping of Schollmeyer et al. [7] is not implemented.
+  neighbouring cell is placed on that edge, so the grid has no cracks. `--adaptive-grid-criterion`
+  selects when a cell is kept whole, with `--adaptive-grid-tolerance` in target pixels (default
+  0.5); with a tolerance of 0 every cell is divided and the image is identical to that of the
+  1:1 grid. The cells are drawn in the order in which the select pass appends them, which can
+  change from run to run; where two cells cover a pixel at the same depth, the image can then
+  differ in single pixels by one level.
+  - `depth-range` (default), after Didyk et al. [6]: the depth range of the cell, from a min-max
+    pyramid, moves its content by at most the tolerance relative to each other. Didyk et al.
+    used 3 pixels. A slanted surface has a large depth range, so it is divided even where it is
+    planar.
+  - `collinear`, after the partial cross-kernel surface reduction of Schollmeyer et al. [7]
+    (Sec. 4.1.2): three adjacent pixels are collinear when the change of their differences is
+    below the tolerance; a cell is a surface when its children are surfaces whose pixel rows and
+    columns continue collinearly across the sides they share, so a planar cell is kept whole at
+    any slant, and a cell next to a depth edge can still be one. Schollmeyer et al. test source
+    depth; here the test is applied to the target position of each pixel, so that it is in
+    target pixels like the other criterion. They also split a
+    surface whose accumulated estimation error exceeds a threshold without stating the bound;
+    here the largest change of differences *e* bounds the deviation of the interpolation across a
+    cell of *n* pixels, and a cell is kept if *e n*² / 4 does not exceed the tolerance.
+    Not implemented from that paper: the rectangular cells of the irregular grid reduction
+    (Sec. 4.1.3), vertex depths chosen from the connectivity of neighbouring cells (Sec. 5.1),
+    and its hole filling and ray casting of transparent fragments, which do not concern the
+    warp of opaque pixels.
 
 The quality script lists both, at grid sizes 2, 4, 8 and 16, after the methods of the paper
 (see [MEASUREMENTS.md](MEASUREMENTS.md#expected-output)).
@@ -63,10 +80,22 @@ Time of the warp itself in ms, without inpainting, in the lateral setting of the
 pass for our method. The values are from an NVIDIA RTX 4090 Laptop GPU and indicate the
 relation between the settings, not the timings of the paper.
 
-| Viewpoint | 1:1 | 1:2 | 1:4 | 1:8 | 1:16 | Adaptive 1:2 | Adaptive 1:4 | Adaptive 1:8 | Adaptive 1:16 | Ours |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sculpture-a`, 3234 x 3826 | 8.97 | 3.45 | 1.02 | 0.77 | 0.65 | 6.85 | 3.89 | 3.19 | 3.00 | 1.59 |
-| `teaser`, 1600 x 1600 | 1.81 | 0.70 | 0.20 | 0.11 | 0.09 | 1.44 | 0.69 | 0.44 | 0.40 | 0.25 |
+| Setting | `sculpture-a`, 3234 x 3826 | `teaser`, 1600 x 1600 |
+| --- | --- | --- |
+| Mesh, 1:1 grid | 8.97 | 1.81 |
+| Mesh, 1:2 grid | 3.45 | 0.70 |
+| Mesh, 1:4 grid | 1.02 | 0.20 |
+| Mesh, 1:8 grid | 0.77 | 0.11 |
+| Mesh, 1:16 grid | 0.65 | 0.09 |
+| Mesh, depth-range adaptive grid up to 1:2 | 6.85 | 1.44 |
+| Mesh, depth-range adaptive grid up to 1:4 | 3.89 | 0.69 |
+| Mesh, depth-range adaptive grid up to 1:8 | 3.19 | 0.44 |
+| Mesh, depth-range adaptive grid up to 1:16 | 3.00 | 0.40 |
+| Mesh, collinearity adaptive grid up to 1:2 | 6.97 | 1.47 |
+| Mesh, collinearity adaptive grid up to 1:4 | 3.50 | 0.75 |
+| Mesh, collinearity adaptive grid up to 1:8 | 2.75 | 0.57 |
+| Mesh, collinearity adaptive grid up to 1:16 | 2.69 | 0.54 |
+| Ours | 1.59 | 0.25 |
 
 ## References
 
