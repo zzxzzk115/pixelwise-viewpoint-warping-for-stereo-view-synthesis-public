@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Debug mode: the interactive desktop viewer. Renders the reference view through the shared
  * StereoPipeline, warps and inpaints it according to the shared RenderSettings, and shows the
  * eye views, an optional intermediate and the FLIP error map in the Viewport panel. Also

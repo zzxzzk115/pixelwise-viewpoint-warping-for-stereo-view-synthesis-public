@@ -1,4 +1,4 @@
-﻿// Dock layout, menu bar with the frame monitor, and the Controls and Stats windows.
+// Dock layout, menu bar with the frame monitor, and the Controls and Stats windows.
 #include "gui/app_windows.hpp"
 
 #if defined(VRF_WITH_IMGUI)

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Render settings shared by every mode, edited by the settings panel and the command line.
  * Fields are grouped by pipeline stage: lighting, shadow, warp, inpaint, disocclusion handling,
  * post-processing, camera, presentation and debug views.

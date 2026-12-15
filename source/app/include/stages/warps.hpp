@@ -1,4 +1,4 @@
-﻿/*
+/*
  * The warp strategies; see warp.hpp for the interface.
  */
 #pragma once

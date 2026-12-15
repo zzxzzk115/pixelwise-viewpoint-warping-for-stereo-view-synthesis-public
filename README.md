@@ -17,8 +17,10 @@ The repository contains a small Vulkan renderer that implements the method, the 
 compared against, and the measurements reported in the paper.
 
 The tag [`tvcg-2026`](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/tree/tvcg-2026)
-is the implementation that corresponds to the paper. The `main` branch adds improvements made
-after acceptance; they are listed under [Changes since the paper](docs/CHANGES.md).
+is the implementation that corresponds to the paper, with two additions to the measurement
+scripts that leave the method unchanged: the hole region is scored as in the paper, and the runs
+of a viewpoint share one process. The `main` branch adds improvements made after acceptance;
+all are listed under [Changes since the paper](docs/CHANGES.md).
 
 ## Overview
 

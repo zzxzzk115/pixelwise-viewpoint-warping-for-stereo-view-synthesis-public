@@ -340,15 +340,6 @@ namespace pvw
                 drawSceneLoad();
             m_DockHost.end();
             ImGui::Render();
-            if (m_DumpThisFrame)
-            {
-                const auto* drawData = ImGui::GetDrawData();
-                std::printf("[pvw] imgui draw data: lists=%d verts=%d display=%.0fx%.0f\n",
-                            drawData ? drawData->CmdListsCount : -1,
-                            drawData ? drawData->TotalVtxCount : -1,
-                            ImGui::GetIO().DisplaySize.x,
-                            ImGui::GetIO().DisplaySize.y);
-            }
         }
 #endif
 

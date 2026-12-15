@@ -1,4 +1,4 @@
-﻿// Fullscreen blit between frame-graph textures (present/blit). The fragment stage samples a
+// Fullscreen blit between frame-graph textures (present/blit). The fragment stage samples a
 // window of the source, optionally applies display gamma, and writes rgb with alpha 1.
 
 #include "passes/blit_pass.hpp"

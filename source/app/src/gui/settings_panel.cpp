@@ -1,4 +1,4 @@
-﻿// The Render Settings window: one collapsible section per pipeline stage.
+// The Render Settings window: one collapsible section per pipeline stage.
 #include "gui/settings_panel.hpp"
 
 #if defined(VRF_WITH_IMGUI)

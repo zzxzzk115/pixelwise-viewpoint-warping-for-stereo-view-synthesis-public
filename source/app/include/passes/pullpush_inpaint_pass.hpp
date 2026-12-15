@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Depth-aware pull-push inpainting (Sec. V-D, supplementary Alg. 4), built on the pull-push
  * algorithm of Gortler et al., "The Lumigraph", SIGGRAPH 1996, Sec. 3.5.
  *

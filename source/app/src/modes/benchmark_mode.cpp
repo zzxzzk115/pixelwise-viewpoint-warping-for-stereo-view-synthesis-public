@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Benchmark mode. Plays a camera track (or an orbit) once per configuration, times the frame on
  * the CPU and every pass on the GPU, and writes a CSV, a per-pass CSV and a short report.
  *

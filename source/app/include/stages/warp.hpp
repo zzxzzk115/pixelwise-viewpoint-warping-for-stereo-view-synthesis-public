@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Stage 2 of 3: synthesize the target view from the source view.
  *
  * Every strategy writes one RGBA buffer whose alpha encodes three states: valid, hole with a

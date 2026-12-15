@@ -1,4 +1,4 @@
-﻿// Stereo pipeline shared by the modes: reference rendering, warping to the target view,
+// Stereo pipeline shared by the modes: reference rendering, warping to the target view,
 // pull-push inpainting and the presentation post-process, plus the time-warp history.
 #include "stereo_pipeline.hpp"
 #include "asset_paths.hpp"

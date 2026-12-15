@@ -1,4 +1,4 @@
-﻿#include "settings_sections.hpp"
+#include "settings_sections.hpp"
 
 #if defined(VRF_WITH_IMGUI)
 namespace pvw

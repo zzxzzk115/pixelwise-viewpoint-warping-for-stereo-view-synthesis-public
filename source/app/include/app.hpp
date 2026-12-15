@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Application shell: window, device, swapchain, frame loop, mode switching and tool windows.
  *
  * OpenXR is reached only through vrf::xr::VrDriver. The driver is probed before the device is

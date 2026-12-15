@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Disk output of the application: frame dumps (.bmp) and the per-pass GPU timing CSV.
  */
 #include <cstdio>
