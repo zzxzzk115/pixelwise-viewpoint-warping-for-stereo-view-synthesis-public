@@ -1,4 +1,4 @@
-﻿// Depth-aware pull-push inpainting (Sec. V-D, supplementary Sec. 1.4 and Alg. 4), after Gortler
+// Depth-aware pull-push inpainting (Sec. V-D, supplementary Sec. 1.4 and Alg. 4), after Gortler
 // et al., "The Lumigraph" (1996) and dos Anjos et al., "Metameric Inpainting for Image Warping"
 // (2023).
 //

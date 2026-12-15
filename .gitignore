@@ -21,7 +21,7 @@ vsxmake*/
 # Asset cache
 *.vrfcache
 
-# Scenes, downloaded separately (see README.md)
+# Scenes, downloaded separately (see docs/SCENES.md)
 assets/models/
 assets/textures/environment/
 

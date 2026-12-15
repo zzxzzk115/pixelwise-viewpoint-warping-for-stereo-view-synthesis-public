@@ -1,0 +1,74 @@
+# Measurements
+
+## Image quality
+
+With `--live-metrics` (or `--error-map`) the viewer compares the synthesized eye
+against the same eye rendered directly and logs PSNR, SSIM and FLIP for the full image and for
+the hole region:
+
+```bash
+xmake run pvw --sim --scene-profile intel-sponza-study --error-map --max-frames 40
+```
+
+## Timing
+
+The benchmark mode plays a camera track, measures every pass on the GPU, and writes a
+CSV with one row per configuration and a per-pass breakdown:
+
+```bash
+xmake run pvw --mode benchmark --sim --benchmark-run --headset-profile pimax-crystal \
+  --camera-track assets/camera_tracks/intel_sponza_hall.track --benchmark-output timings.csv
+```
+
+## Temporal consistency
+
+`--flicker-csv <file>` records the frame-to-frame change of the image
+error along a camera track:
+
+```bash
+xmake run pvw --sim --scene-profile intel-sponza-study --max-frames 480 \
+  --camera-track assets/camera_tracks/intel_sponza_flicker_study.track --flicker-csv flicker.csv
+```
+
+## Method comparison
+
+`scripts/reproduce_quality_table.ps1` (or `reproduce_quality_table.sh`, which
+needs `python3` and writes the same values) reproduces the full-image comparison at
+the first Sculpture viewpoint of supplementary Table 3: graphics-based warping, 2x2 depth
+splatting, single-layer iterative depth warping and our method at 3234 x 3826 per eye with
+*s* = 0.35. It saves the images and writes the scores to `results/quality_table.csv`. For figures
+it also writes `results/quality_table.json` (the same scores, the scores over the hole region and
+the image file names) and, per method, the intermediate images in `results/intermediate/`:
+forward-projected depth, depth after scanline filling, depth after outlier correction, the
+warped image before inpainting with and without the holes marked, and the FLIP error map.
+
+### Further viewpoints
+
+`-Viewpoints all` (`--viewpoints all`), or a comma-separated list of `sculpture-a`, `teaser`,
+`bistro-pipeline`, `bistro-balcony` and `bistro-balcony-near`, renders further viewpoints
+instead: the one above, those of Fig. 1 and Fig. 2, and the two ends of the near-field sequence
+of the supplementary video. Each gets the same files in `results/<id>/`, and
+`results/viewpoints.json` lists them with their camera settings. The Bistro viewpoints need
+`fetch_assets -Bistro`.
+
+### Center warping
+
+`-Center` (`--center`) adds center warping for each viewpoint, in a `center/` directory next to
+its other files: both eyes synthesized from one view at the head center (alpha = 1.05, z-offset
+0.5, no source widening), each compared with the same eye rendered directly. Its
+`quality_table.json` holds the scores per method and eye. `--center-eye left` makes the metrics
+and the intermediate views of the application follow the left eye instead of the right.
+
+### Expected output
+
+Expected output of the script without arguments on an NVIDIA RTX 4080 SUPER:
+
+| Method | PSNR (dB) | FLIP | Paper PSNR (dB) | Paper FLIP |
+| --- | --- | --- | --- | --- |
+| Mesh-based warping | 37.357 | 0.0190 | 37.334 | 0.01862 |
+| 2x2 depth splatting | 33.961 | 0.0215 | 33.886 | 0.02125 |
+| Iterative depth (single layer) | 37.104 | 0.0188 | 37.009 | 0.01878 |
+| Ours | 37.671 | 0.0182 | 37.686 | 0.01819 |
+
+The SSIM column of the script comes from the application's own metric pass and is not
+comparable with the SSIM values of the paper, which were computed from the saved images.

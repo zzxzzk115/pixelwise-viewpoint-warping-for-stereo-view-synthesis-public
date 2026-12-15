@@ -1,5 +1,5 @@
 # Configures and builds the renderer in release mode. xmake downloads and builds every library
-# dependency on the first run. Requirements (see README.md): Visual Studio 2022 with the
+# dependency on the first run. Requirements (see docs/BUILD.md): Visual Studio 2022 with the
 # "Desktop development with C++" workload, and xmake.
 $ErrorActionPreference = 'Stop'
 

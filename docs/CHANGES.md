@@ -1,0 +1,26 @@
+# Changes since the paper and known limitations
+
+## Changes since the paper
+
+None in this version.
+
+## Differences from the paper and known limitations
+
+Metrics computed by the application. The quality values that the application logs are not the
+values of the paper. PSNR and SSIM are evaluated on linear colour before the display transfer
+function, and FLIP assumes 67.02 pixels per degree. The paper computed all three from the saved
+images in display RGB (gamma 2.2), with FLIP at 3826 / 70 pixels per degree. For this reason
+`scripts/reproduce_quality_table.ps1` recomputes PSNR from the saved images.
+
+Hole encoding. A hole stores its depth guide in the alpha channel, where values up to 0.5 mean
+a valid pixel. A hole whose guide depth is 0.5 or less, that is, next to geometry within about
+twice the near-plane distance, is therefore treated as valid and stays black. The warped image
+is a 16-bit floating-point texture, so guide depths are quantized to about 5e-4; beyond roughly
+2 m this is coarser than the depth tolerance of the first pull-push level.
+
+Virtual reality. While a scene is loading the application submits no frames to an active
+OpenXR session, so changing the scene inside a session stalls the headset until the scene is
+ready. The OpenXR path has not been tested for this release.
+
+Closing the window while the textures are being compressed on the first run takes effect only
+when the current model is finished.

@@ -1,4 +1,8 @@
-// Graphics-based (mesh) warping, the rasterization baseline of the paper (supplementary Sec. 4).
+// Graphics-based (mesh) warping, the rasterization baseline of the paper (supplementary Sec. 4),
+// after Mark, McMillan, Bishop, "Post-rendering 3D warping", Symposium on Interactive 3D
+// Graphics, 1997. The grid is regular; adaptive subdivision (Didyk et al., "Adaptive image-space
+// stereo view synthesis", 2010; Schollmeyer et al., "Efficient hybrid image warping for high
+// frame-rate stereoscopic rendering", 2017) is not implemented.
 //
 // A triangular grid over the source image, one vertex every gridSize source pixels, is drawn
 // with its vertices displaced by the forward projection F. The geometry stage measures the

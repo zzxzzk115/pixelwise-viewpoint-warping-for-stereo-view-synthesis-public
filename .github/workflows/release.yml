@@ -69,7 +69,7 @@ jobs:
           cp -r "$bin/assets" "dist/$package/"
           cp "$bin"/pvw* "dist/$package/"
           rm -f "dist/$package"/*.pdb
-          cp README.md LICENSE "dist/$package/"
+          cp -r README.md LICENSE docs "dist/$package/"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$package.zip" "$package" > /dev/null

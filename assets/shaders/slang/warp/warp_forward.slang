@@ -94,7 +94,9 @@ void warpAndStore(float4x4 warpMatrix, float4 ndcOriginal)
     }
 
     // 2x2 depth splatting baseline: the same payload goes to the floor pixel and its right,
-    // lower and lower-right neighbors; overlaps are resolved by the atomic minimum.
+    // lower and lower-right neighbors; overlaps are resolved by the atomic minimum. A fixed
+    // footprint in the manner of point splatting (Westover, "Footprint evaluation for volume
+    // rendering", 1990; Rusinkiewicz and Levoy, "QSplat", 2000).
     for (int dy = 0; dy <= 1; ++dy)
         for (int dx = 0; dx <= 1; ++dx)
         {
