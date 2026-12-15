@@ -2,6 +2,7 @@
 // frame graph and the UI pass, presents, and accumulates the frame timings.
 #include "app.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -31,14 +32,54 @@ namespace pvw
 
     int App::run()
     {
+        std::vector<BatchLine> batch;
+        if (!m_Options.batch.empty())
+        {
+            auto lines = ReadBatch(m_Options.batch);
+            if (!lines)
+            {
+                std::fprintf(stderr, "[pvw] %s\n", lines.error().message.c_str());
+                return 1;
+            }
+            batch         = std::move(*lines);
+            m_CommandLine = m_Options.arguments;
+            // The application starts with the settings of the first run.
+            const auto first =
+                std::find_if(batch.begin(), batch.end(), [](const BatchLine& line) { return !line.maskUnion; });
+            if (first == batch.end())
+            {
+                std::fprintf(stderr, "[pvw] batch: %s holds no run\n", m_Options.batch.c_str());
+                return 1;
+            }
+            if (!applyRun(*first))
+                return 1;
+        }
+
         if (!init())
         {
             return 1;
         }
 
-        m_LastFrameTime     = nowSeconds();
+        m_LastFrameTime = nowSeconds();
+        if (!batch.empty())
+            return runBatch(batch);
+
+        // The reason the frame loop ended is logged below.
+        static_cast<void>(runFrames());
+        if (m_Quit)
+            return m_ExitCode;
+        if (windowClosed())
+            vrf::LogInfo("pvw: exit - window closed");
+        else if (m_Mode && !m_Mode->keepRunning())
+            vrf::LogInfo("pvw: exit - mode '{}' finished", m_ModeName);
+
+        return 0;
+    }
+
+    bool App::runFrames()
+    {
         uint32_t frameCount = 0;
-        while (!m_Quit && !m_Window->ShouldClose() && (!m_Mode || m_Mode->keepRunning()))
+        while (!m_Quit && !windowClosed() && (!m_Mode || m_Mode->keepRunning()))
         {
             m_DumpThisFrame = !m_Options.dumpFrame.empty() && m_Options.maxFrames != 0 &&
                               (frameCount + 1 == m_Options.maxFrames ||
@@ -52,17 +93,85 @@ namespace pvw
                 if (!m_Quit && !m_Options.dumpIntermediates.empty())
                     dumpIntermediates();
                 vrf::LogInfo("pvw: exit - reached --max-frames {}", m_Options.maxFrames);
-                break;
+                return !m_Quit;
             }
         }
-        // Log the reason the frame loop ended.
-        if (m_Quit)
-            return m_ExitCode;
-        if (m_Window->ShouldClose())
-            vrf::LogInfo("pvw: exit - window closed");
-        else if (m_Mode && !m_Mode->keepRunning())
-            vrf::LogInfo("pvw: exit - mode '{}' finished", m_ModeName);
+        return false;
+    }
 
+    bool App::applyRun(const BatchLine& line)
+    {
+        std::vector<std::string> words {"pvw"};
+        words.insert(words.end(), m_CommandLine.begin(), m_CommandLine.end());
+        words.insert(words.end(), line.words.begin(), line.words.end());
+        std::vector<char*> argv;
+        for (std::string& word : words)
+            argv.push_back(word.data());
+
+        SessionOptions session;
+        RenderSettings settings;
+        if (!applyCli(static_cast<int>(argv.size()), argv.data(), session, settings))
+        {
+            std::fprintf(stderr, "[pvw] batch: line %u of %s is invalid\n", line.number, m_Options.batch.c_str());
+            return false;
+        }
+        // The runs share the loaded scene and the render targets.
+        const char* error = session.maxFrames == 0 ?
+                                "a run needs --max-frames" :
+                            m_BatchRunApplied && (session.mode != m_Options.mode || session.scene != m_Options.scene ||
+                                                  session.sceneProfile != m_Options.sceneProfile ||
+                                                  session.renderWidth != m_Options.renderWidth ||
+                                                  session.renderHeight != m_Options.renderHeight) ?
+                                "the mode, the scene and the render size must be the same in every run" :
+                                nullptr;
+        if (error != nullptr)
+        {
+            std::fprintf(stderr, "[pvw] batch: line %u of %s: %s\n", line.number, m_Options.batch.c_str(), error);
+            return false;
+        }
+        m_Options         = std::move(session);
+        m_RenderSettings  = std::move(settings);
+        m_BatchRunApplied = true;
+        return true;
+    }
+
+    int App::runBatch(const std::vector<BatchLine>& lines)
+    {
+        const auto runs = static_cast<uint32_t>(
+            std::count_if(lines.begin(), lines.end(), [](const BatchLine& line) { return !line.maskUnion; }));
+        uint32_t index = 0;
+        for (const BatchLine& line : lines)
+        {
+            if (line.maskUnion)
+            {
+                const auto count = WriteMaskUnion(line.words.front(), {line.words.begin() + 1, line.words.end()});
+                if (!count)
+                {
+                    vrf::LogError("pvw: batch: line {}: {}", line.number, count.error().message);
+                    return 1;
+                }
+                vrf::LogInfo("pvw: batch: hole mask union {} ({} hole px)", line.words.front(), *count);
+                continue;
+            }
+            // Each run after the first attaches the mode anew, with the scene still loaded, so
+            // that it starts from the state of a separate process.
+            if (index > 0)
+            {
+                if (!applyRun(line))
+                    return 1;
+                switchMode(m_Options.mode);
+            }
+            ++index;
+            vrf::LogInfo("pvw: batch: run {} of {} (line {})", index, runs, line.number);
+            if (!runFrames())
+            {
+                if (m_Quit)
+                    return m_ExitCode;
+                vrf::LogError("pvw: batch: run {} ended before --max-frames", index);
+                return 1;
+            }
+        }
+        vrf::LogInfo("pvw: exit - batch finished");
         return 0;
     }
 
@@ -93,7 +202,7 @@ namespace pvw
             m_ExtraDumpView = image.label;
             m_ExtraDumpPath = m_Options.dumpIntermediates + image.name + ".bmp";
             // The first frame builds the panel, the second is written.
-            for (int pass = 0; pass < 2 && !m_Quit && !m_Window->ShouldClose(); ++pass)
+            for (int pass = 0; pass < 2 && !m_Quit && !windowClosed(); ++pass)
             {
                 m_DumpThisFrame = pass == 1;
                 frame();
@@ -109,7 +218,8 @@ namespace pvw
     {
         VRF_ZONE("pvw::frame");
 
-        m_Window->PollEvents();
+        if (m_Window)
+            m_Window->PollEvents();
         // Loading frames are left out of the per-pass statistics and their warmup.
         if (m_Mode)
             accumulatePassZones();
@@ -153,13 +263,14 @@ namespace pvw
             applyResolutionProfile(m_PendingResolution);
             m_PendingResolution = -1;
         }
-        applyPresentMode();
+        if (!m_Options.headless)
+            applyPresentMode();
 
         // Resize. A failed rebuild (minimized window or zero-sized surface) keeps the old swapchain
         // and extent, so this branch runs again next frame. m_ForceSwapchainRebuild covers an
         // out-of-date present, where the extents still agree.
-        if ((m_ForceSwapchainRebuild || m_Window->Extent() != m_Swapchain.Extent()) && m_Window->Extent().width > 0 &&
-            m_Window->Extent().height > 0)
+        if (m_Window && (m_ForceSwapchainRebuild || m_Window->Extent() != m_Swapchain.Extent()) &&
+            m_Window->Extent().width > 0 && m_Window->Extent().height > 0)
         {
             m_Frames.WaitAll();
             m_Device.WaitIdle();
@@ -175,7 +286,7 @@ namespace pvw
         // ---- context for this frame ------------------------------------------
         ++m_GraphSerial; // incremented before makeContext reads it; values only need to be distinct
         AppContext context    = makeContext();
-        context.windowExtent  = m_Window->Extent();
+        context.windowExtent  = frameExtent();
         context.deltaSeconds  = dt;
         context.sceneOverride = m_Options.scene;
         if (m_PendingExitVr)
@@ -201,38 +312,43 @@ namespace pvw
         if (m_Mode)
             m_Mode->onUpdate(context);
 #if defined(VRF_WITH_IMGUI)
-        // Bind ImGui resources to the current FrameStream slot. Begin() below waits for this
+        // With --headless there is no ImGui context; the UI is neither built nor drawn. Otherwise
+        // ImGui resources are bound to the current FrameStream slot. Begin() below waits for this
         // slot's fence before its geometry buffers are uploaded again.
-        auto& imgui = m_ImGui[m_Frames.FrameIndex()];
-        ImGui::GetIO().Fonts->SetTexID(reinterpret_cast<ImTextureID>(imgui.FontView()));
-        m_Window->NewImGuiFrame();
-        ImGui::NewFrame();
-        // The Viewport window samples the modes' persistent per-view textures, which are filled
-        // by onRenderDesktop later this frame. ImGui draws after the graph executes, so the views
-        // recorded here are valid by then.
-        vrf::ui::DockspaceHost::Desc dockDesc;
-        dockDesc.name                = "PvwDockSpace";
-        dockDesc.menuBar             = true;
-        dockDesc.passthruCentralNode = true; // panel-less modes render straight to the backbuffer
-        dockDesc.minPanelWidth       = 350.0f;
-        m_DockHost.begin(dockDesc,
-                         [this](const ImGuiID dockId, const ImVec2 workSize) { buildDockLayout(dockId, workSize); });
-        drawMenuBar();
-        m_UiWindows.draw(context);
-        if (m_Mode)
-            m_Mode->onGui(context);
-        else
-            drawSceneLoad();
-        m_DockHost.end();
-        ImGui::Render();
-        if (m_DumpThisFrame)
+        const bool ui    = !m_Options.headless;
+        auto&      imgui = m_ImGui[m_Frames.FrameIndex()];
+        if (ui)
         {
-            const auto* drawData = ImGui::GetDrawData();
-            std::printf("[pvw] imgui draw data: lists=%d verts=%d display=%.0fx%.0f\n",
-                        drawData ? drawData->CmdListsCount : -1,
-                        drawData ? drawData->TotalVtxCount : -1,
-                        ImGui::GetIO().DisplaySize.x,
-                        ImGui::GetIO().DisplaySize.y);
+            ImGui::GetIO().Fonts->SetTexID(reinterpret_cast<ImTextureID>(imgui.FontView()));
+            m_Window->NewImGuiFrame();
+            ImGui::NewFrame();
+            // The Viewport window samples the modes' persistent per-view textures, which are filled
+            // by onRenderDesktop later this frame. ImGui draws after the graph executes, so the views
+            // recorded here are valid by then.
+            vrf::ui::DockspaceHost::Desc dockDesc;
+            dockDesc.name                = "PvwDockSpace";
+            dockDesc.menuBar             = true;
+            dockDesc.passthruCentralNode = true; // panel-less modes render straight to the backbuffer
+            dockDesc.minPanelWidth       = 350.0f;
+            m_DockHost.begin(
+                dockDesc, [this](const ImGuiID dockId, const ImVec2 workSize) { buildDockLayout(dockId, workSize); });
+            drawMenuBar();
+            m_UiWindows.draw(context);
+            if (m_Mode)
+                m_Mode->onGui(context);
+            else
+                drawSceneLoad();
+            m_DockHost.end();
+            ImGui::Render();
+            if (m_DumpThisFrame)
+            {
+                const auto* drawData = ImGui::GetDrawData();
+                std::printf("[pvw] imgui draw data: lists=%d verts=%d display=%.0fx%.0f\n",
+                            drawData ? drawData->CmdListsCount : -1,
+                            drawData ? drawData->TotalVtxCount : -1,
+                            ImGui::GetIO().DisplaySize.x,
+                            ImGui::GetIO().DisplaySize.y);
+            }
         }
 #endif
 
@@ -262,8 +378,9 @@ namespace pvw
         // Acquire is timed separately: with Fifo the driver waits for vsync here, and that wait
         // is excluded from the CPU cost.
         const auto acquireStart = FrameClock::now();
-        const auto acquired     = m_Swapchain.Acquire();
-        sample.acquire          = MillisSince(acquireStart);
+        // With --headless the single offscreen target stands in for the swapchain image.
+        const auto acquired = m_Options.headless ? decltype(m_Swapchain.Acquire()) {} : m_Swapchain.Acquire();
+        sample.acquire      = MillisSince(acquireStart);
         if (acquired.outOfDate)
         {
             if (stereoFrame)
@@ -305,8 +422,11 @@ namespace pvw
 #if defined(VRF_WITH_IMGUI)
         // Begin() has completed the slot's fence wait, so replacing this renderer's geometry
         // cannot race its previous draw.
-        imgui.Upload(ImGui::GetDrawData(), m_Swapchain.Extent());
-        imgui.CmdCopy(cmd); // UI geometry staging->device, outside any pass
+        if (ui)
+        {
+            imgui.Upload(ImGui::GetDrawData(), m_Swapchain.Extent());
+            imgui.CmdCopy(cmd); // UI geometry staging->device, outside any pass
+        }
 #endif
 
         auto& backbuffer = m_Backbuffers[acquired.index];
@@ -349,7 +469,7 @@ namespace pvw
                 {VriAccess_ColorAttachmentWrite, VriLayout_ColorAttachment, VriPipelineStage_ColorAttachmentOutput});
 
             vrf::fg::FramebufferInfo framebuffer;
-            framebuffer.area = m_Swapchain.Extent();
+            framebuffer.area = backbuffer.GetExtent();
             framebuffer.colorAttachments.push_back(vrf::fg::AttachmentInfo {
                 .target     = &backbuffer,
                 .clearValue = preserveSceneColor ?
@@ -359,7 +479,8 @@ namespace pvw
             renderContext.framebufferInfo = framebuffer;
             renderContext.BeginRendering();
 #if defined(VRF_WITH_IMGUI)
-            imgui.CmdDraw(cmd);
+            if (ui)
+                imgui.CmdDraw(cmd);
 #endif
             renderContext.EndRendering();
 
@@ -401,8 +522,9 @@ namespace pvw
                 }
             }
 
-            renderContext.TransitionTexture(backbuffer,
-                                            {VriAccess_None, VriLayout_Present, VriPipelineStage_AllCommands});
+            if (!m_Options.headless)
+                renderContext.TransitionTexture(backbuffer,
+                                                {VriAccess_None, VriLayout_Present, VriPipelineStage_AllCommands});
         }
 
         if (stereoFrame && stereoFrame->shouldRender)
@@ -413,13 +535,13 @@ namespace pvw
         m_GpuProfiler.EndFrame(cmd); // resolve queries into the readback buffer (outside a pass)
         const auto presentStart = FrameClock::now();
         m_Frames.Submit();
-        const bool presented = m_Swapchain.Present();
+        const bool presented = m_Options.headless || m_Swapchain.Present();
         sample.present       = MillisSince(presentStart);
 
 #if defined(VRF_WITH_IMGUI)
         // After the main window's present: each detached window records, submits and presents
         // itself through the renderer hooks registered by ImGuiBackend.
-        if ((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0)
+        if (ui && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0)
         {
             ImGui::UpdatePlatformWindows();
             ImGui::RenderPlatformWindowsDefault();
@@ -440,7 +562,7 @@ namespace pvw
 
         if (m_DumpThisFrame)
         {
-            finishFrameDump(m_DumpExtent.width != 0 ? m_DumpExtent : m_Swapchain.Extent());
+            finishFrameDump(m_DumpExtent.width != 0 ? m_DumpExtent : backbuffer.GetExtent());
         }
 
         // Frame time minus the presentation stalls: the application's own CPU cost.

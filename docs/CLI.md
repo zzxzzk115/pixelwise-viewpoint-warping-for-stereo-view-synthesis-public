@@ -35,6 +35,8 @@ Frequently used options (`xmake run pvw --help` lists all of them):
 | `--dump-intermediates <prefix>` | With `--max-frames`: also write the error map and every intermediate result to `<prefix><name>.bmp` |
 | `--max-frames <n>`, `--dump-frame <file.bmp>`, `--dump-view <panel>` | Run a fixed number of frames and save an image |
 | `--hole-mask <file.bmp>` | Score the hole region over this mask instead of the method's own holes |
+| `--batch <file>` | Run each line of the file as one run with these further arguments, in one process that loads the scene once; a line `union <out.bmp> <in.bmp>...` writes the union of hole masks |
+| `--headless` | No window and no UI; the frames are rendered offscreen (needs `--render-width` and `--render-height`) |
 
 The options that measure image quality and timing are described in
 [MEASUREMENTS.md](MEASUREMENTS.md).

@@ -26,17 +26,20 @@ namespace pvw
         m_XrProbed = !m_Options.forceSim;
         m_Vr = vrf::xr::VrDriver::Probe({.applicationName = "pixelwise-viewpoint-warping", .enableXr = m_XrProbed});
 
-        // ---- 2. window -------------------------------------------------------
-        vrf::WindowDesc windowDesc;
-        windowDesc.title  = "Pixel-wise Viewpoint Warping (pvw)";
-        windowDesc.extent = {1600, 900};
-        auto windowResult = vrf::Window::Create(windowDesc);
-        if (!windowResult)
+        // ---- 2. window (none with --headless) ----------------------------------
+        if (!m_Options.headless)
         {
-            std::fprintf(stderr, "[pvw] window: %s\n", windowResult.error().message.c_str());
-            return false;
+            vrf::WindowDesc windowDesc;
+            windowDesc.title  = "Pixel-wise Viewpoint Warping (pvw)";
+            windowDesc.extent = {1600, 900};
+            auto windowResult = vrf::Window::Create(windowDesc);
+            if (!windowResult)
+            {
+                std::fprintf(stderr, "[pvw] window: %s\n", windowResult.error().message.c_str());
+                return false;
+            }
+            m_Window = std::move(*windowResult);
         }
-        m_Window = std::move(*windowResult);
 
         // ---- 3. device (XR-compatible when a runtime was probed) -------------
         vrf::RenderDeviceDesc deviceDesc;
@@ -62,18 +65,21 @@ namespace pvw
         vrf::LogInfo("[pvw] device: api={}", deviceDesc.api == vrf::GraphicsApi::Metal ? "Metal" : "Vulkan");
 
         // ---- 4. presentation + frame services ---------------------------------
-        vrf::SwapchainDesc swapDesc;
-        swapDesc.window = m_Window->Handle();
-        swapDesc.extent = m_Window->Extent();
-        // --no-vsync applies to the first swapchain, so no rebuild is needed on the first frame.
-        swapDesc.presentMode = m_RenderSettings.presentation.vsync ? VriPresentMode_Fifo : VriPresentMode_Immediate;
-        auto swapResult      = vrf::Swapchain::Create(m_Device, swapDesc);
-        if (!swapResult)
+        if (!m_Options.headless)
         {
-            std::fprintf(stderr, "[pvw] swapchain: %s\n", swapResult.error().message.c_str());
-            return false;
+            vrf::SwapchainDesc swapDesc;
+            swapDesc.window = m_Window->Handle();
+            swapDesc.extent = m_Window->Extent();
+            // --no-vsync applies to the first swapchain, so no rebuild is needed on the first frame.
+            swapDesc.presentMode = m_RenderSettings.presentation.vsync ? VriPresentMode_Fifo : VriPresentMode_Immediate;
+            auto swapResult      = vrf::Swapchain::Create(m_Device, swapDesc);
+            if (!swapResult)
+            {
+                std::fprintf(stderr, "[pvw] swapchain: %s\n", swapResult.error().message.c_str());
+                return false;
+            }
+            m_Swapchain = std::move(*swapResult);
         }
-        m_Swapchain = std::move(*swapResult);
 
         auto framesResult = vrf::FrameStream::Create(m_Device, kFramesInFlight);
         if (!framesResult)
@@ -156,8 +162,9 @@ namespace pvw
             std::fprintf(stderr, "[pvw] warning: assets/shaders/pvw.vshlib missing - scene passes disabled\n");
         }
 
-        // ---- 7. ImGui ------------------------------------------------------------
+        // ---- 7. ImGui (none with --headless) ---------------------------------------
 #if defined(VRF_WITH_IMGUI)
+        if (!m_Options.headless)
         {
             IMGUI_CHECKVERSION();
             ImGui::CreateContext();
@@ -198,13 +205,16 @@ namespace pvw
         }
 
         // ---- 7b. dockable tool windows --------------------------------------------
-        m_UiWindows.add<ControlsWindow>(*this);
-        m_UiWindows.add<StatsWindow>(*this);
-        m_UiWindows.add<SettingsWindow>();
-        m_UiWindows.add<ProfilerWindow>(m_ProfilerPanel);
-        m_UiWindows.add<ResourceWindow>(m_ResourcePanel);
-        m_ViewportWindow = &m_UiWindows.add<ViewportWindow>(
-            [this]() -> ViewportContent { return m_Mode ? m_Mode->viewportContent() : ViewportContent {}; });
+        if (!m_Options.headless)
+        {
+            m_UiWindows.add<ControlsWindow>(*this);
+            m_UiWindows.add<StatsWindow>(*this);
+            m_UiWindows.add<SettingsWindow>();
+            m_UiWindows.add<ProfilerWindow>(m_ProfilerPanel);
+            m_UiWindows.add<ResourceWindow>(m_ResourcePanel);
+            m_ViewportWindow = &m_UiWindows.add<ViewportWindow>(
+                [this]() -> ViewportContent { return m_Mode ? m_Mode->viewportContent() : ViewportContent {}; });
+        }
 #endif
 
         // ---- 8. VR driver: bind services and create the simulator rig ---------------
@@ -216,7 +226,7 @@ namespace pvw
             vrf::xr::SimStereoRigDesc rigDesc;
             rigDesc.eyeExtent = kHeadsetProfiles[m_ResolutionProfile].perEye;
             if (rigDesc.eyeExtent.width == 0 || rigDesc.eyeExtent.height == 0)
-                rigDesc.eyeExtent = m_Window->Extent();
+                rigDesc.eyeExtent = frameExtent();
             if (m_Options.renderWidth != 0 && m_Options.renderHeight != 0)
                 rigDesc.eyeExtent = {m_Options.renderWidth, m_Options.renderHeight};
             if (auto ok = m_Vr.Initialize(m_Device, m_Frames, rigDesc); !ok)
@@ -274,15 +284,38 @@ namespace pvw
             // the device that owns their swapchains.
             if (!m_ImGui.empty())
                 m_ImGui.front().DisableViewports();
-            m_Window->ShutdownImGui();
+            if (m_Window)
+                m_Window->ShutdownImGui();
             ImGui::DestroyContext();
         }
 #endif
     }
 
+    vrf::Extent2D App::frameExtent() const
+    {
+        if (m_Window)
+            return m_Window->Extent();
+        return {m_Options.renderWidth, m_Options.renderHeight};
+    }
+
     void App::rebuildBackbuffers()
     {
         m_Backbuffers.clear();
+        if (m_Options.headless)
+        {
+            // One offscreen target in the swapchain format takes the place of the swapchain
+            // images. The modes render to their panels, so it only receives the clear.
+            auto target =
+                vrf::fg::Texture::Create(m_Device,
+                                         {.extent = frameExtent(),
+                                          .format = VriFormat_BGRA8_UNORM,
+                                          .usage  = VriTextureUsage_ColorAttachment | VriTextureUsage_TransferSrc});
+            if (target)
+                m_Backbuffers.push_back(std::move(*target));
+            else
+                vrf::LogError("[pvw] headless target: {}", target.error().message);
+            return;
+        }
         for (uint32_t i = 0; i < m_Swapchain.TextureCount(); ++i)
         {
             m_Backbuffers.push_back(

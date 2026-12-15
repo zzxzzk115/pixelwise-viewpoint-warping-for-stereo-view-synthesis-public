@@ -53,6 +53,10 @@ would be scored on fewer, and harder, pixels. The script runs those four methods
 their masks, and scores every method over the union with `--hole-mask`. `Hole_px` remains the
 count of the method's own holes.
 
+The runs of a viewpoint are executed in one process with `--batch` and `--headless`, which load
+the scene once and render without a window. Each run starts from a newly attached mode and gives
+the same images as a separate process.
+
 ### Further viewpoints
 
 `-Viewpoints all` (`--viewpoints all`), or a comma-separated list of `sculpture-a`, `teaser`,

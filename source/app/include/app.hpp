@@ -36,6 +36,7 @@
 
 #include "app_context.hpp"
 #include "asset_fetch.hpp"
+#include "batch.hpp"
 #if defined(VRF_WITH_IMGUI)
 #include "gui/viewport_window.hpp"
 #endif
@@ -81,6 +82,21 @@ namespace pvw
         void               shutdown();
 
         void frame();
+        // True once the window was closed; never with --headless, which opens none.
+        [[nodiscard]] bool windowClosed() const { return m_Window && m_Window->ShouldClose(); }
+        // Extent of the frame: the window, or with --headless the render size.
+        [[nodiscard]] vrf::Extent2D frameExtent() const;
+        // Renders frames until --max-frames is reached, then writes the intermediate images.
+        // Returns false when the loop ended for another reason (window closed, mode finished,
+        // fatal error).
+        [[nodiscard]] bool runFrames();
+
+        // --batch: the runs of the file in turn, in one process. applyRun() parses the arguments
+        // of a run on top of those of the command line into m_Options and m_RenderSettings.
+        [[nodiscard]] int        runBatch(const std::vector<BatchLine>& lines);
+        [[nodiscard]] bool       applyRun(const BatchLine& line);
+        std::vector<std::string> m_CommandLine; // arguments of the command line, kept for the runs
+        bool                     m_BatchRunApplied {false};
 
         // Base per-frame context (services + shared settings + device caps); callers fill the
         // per-frame fields (windowExtent, rig, deltaSeconds, ...).

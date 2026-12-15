@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "camera_projection.hpp"
 #include "render_settings.hpp"
@@ -20,6 +21,8 @@ namespace pvw
         std::string mode {"debug"};
         bool        forceSim {false}; // --sim: do not use OpenXR
         bool        enterVr {false};  // --enter-vr: start the VR session at launch
+        // --headless: no window, swapchain or UI; the frames are rendered to an offscreen target.
+        bool headless {false};
 
         // --- what loads ---
         std::string assetRoot;
@@ -40,6 +43,11 @@ namespace pvw
         // to <prefix><name>.bmp.
         std::string dumpIntermediates;
         std::string passCsv; // per-pass GPU timings, any mode
+        // Text file of runs executed in one process (--batch); see BatchLine in batch.hpp.
+        std::string batch;
+        // The command-line arguments after the program name, to which a run of a batch adds
+        // its own.
+        std::vector<std::string> arguments;
 
         // --- render resolution (overrides the headset profile) ---
         uint32_t renderWidth {0};

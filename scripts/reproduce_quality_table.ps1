@@ -91,18 +91,6 @@ public static class ImageCompare
         }
     }
 
-    static void Save(string path, byte[] bytes, int width, int height)
-    {
-        using (var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-        {
-            var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly,
-                                       PixelFormat.Format24bppRgb);
-            Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
-            bitmap.UnlockBits(data);
-            bitmap.Save(path, ImageFormat.Bmp);
-        }
-    }
-
     // Pixels of a hole mask written by pvw: red channel above 127.
     public static long MaskCount(string path)
     {
@@ -114,26 +102,6 @@ public static class ImageCompare
             for (int x = 0; x < w; ++x)
                 if (a[y * stride + x * 3 + 2] > 127) ++count;
         return count;
-    }
-
-    // Writes the union of hole masks as a mask (red at a hole) and returns its pixel count.
-    public static long MaskUnion(string[] paths, string output)
-    {
-        int w = 0, h = 0;
-        byte[] union = null;
-        foreach (string path in paths)
-        {
-            int wa, ha;
-            byte[] a = Load(path, out wa, out ha);
-            if (union == null) { w = wa; h = ha; union = new byte[a.Length]; }
-            if (wa != w || ha != h) throw new ArgumentException("mask sizes differ");
-            int stride = a.Length / h;
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    if (a[y * stride + x * 3 + 2] > 127) union[y * stride + x * 3 + 2] = 255;
-        }
-        Save(output, union, w, h);
-        return MaskCount(output);
     }
 
     // PSNR over the three color channels of two 8-bit images, peak value 255.
@@ -204,21 +172,56 @@ function Get-ViewArguments($View, $Position = $null) {
     return $a
 }
 
-# Saves the viewport panel whose label contains $View.
-function Invoke-Pvw([string[]] $Arguments, [string] $What, [string] $Image, [string] $View = 'Right') {
-    Write-Host "running: $What"
-    # An image left by an earlier run must not be mistaken for the result of this one.
-    Remove-Item $Image -ErrorAction SilentlyContinue
-    $Arguments += @('--dump-view', $View, '--dump-frame', $Image)
+# The runs of one viewpoint are executed in one process (--batch), which loads the scene once and
+# renders without a window (--headless). Each run renders 32 frames from a freshly attached mode,
+# as a separate process would; the images are identical to those of separate processes.
+function New-Batch { @{ Lines = [Collections.Generic.List[string]]::new(); Runs = [Collections.Generic.List[object]]::new() } }
+
+function Format-Word([string] $Word) { if ($Word -match '\s') { '"' + $Word + '"' } else { $Word } }
+
+# Adds a run and returns its index. With $Image the viewport panel whose label contains $View is
+# saved to it.
+function Add-Run($Batch, [string[]] $Arguments, [string] $What, [string] $Image = '', [string] $View = 'Right') {
+    if ($Image) {
+        # An image left by an earlier run must not be mistaken for the result of this one.
+        Remove-Item $Image -ErrorAction SilentlyContinue
+        $Arguments += @('--dump-view', $View, '--dump-frame', $Image)
+    }
+    $Batch.Lines.Add((($Arguments | ForEach-Object { Format-Word $_ }) -join ' '))
+    $Batch.Runs.Add(@{ What = $What; Image = $Image; View = $View; Log = $null })
+    return $Batch.Runs.Count - 1
+}
+
+# Adds a line that writes the union of hole masks to $Output.
+function Add-MaskUnion($Batch, [string] $Output, [string[]] $Inputs) {
+    Remove-Item $Output -ErrorAction SilentlyContinue
+    $Batch.Lines.Add('union ' + ((@($Output) + $Inputs | ForEach-Object { Format-Word $_ }) -join ' '))
+}
+
+# Executes the batch and stores the log of each run with it.
+function Invoke-Batch($Batch, [string] $What, [string] $File) {
+    Write-Host "running: $What ($($Batch.Runs.Count) runs in one process)"
+    [IO.File]::WriteAllLines($File, $Batch.Lines)
     # The application logs to stderr; merge it and read the exit code afterwards.
     $ErrorActionPreference = 'Continue'
-    $log = & $exe @Arguments 2>&1 | ForEach-Object { $_.ToString() }
+    $log = & $exe --headless --batch $File 2>&1 | ForEach-Object { $_.ToString() }
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    if ($code -ne 0) { throw "pvw exited with code $code for '$What'" }
-    if (-not (Test-Path $Image)) { throw "pvw did not save $Image" }
-    if ($log -match 'matched no panel') { throw "pvw saved the window instead of the '$View' view for '$What'" }
-    return $log
+    if ($code -ne 0) { $log | Select-Object -Last 20 | Out-Host; throw "pvw exited with code $code for '$What'" }
+    Remove-Item $File
+    # The log of a run starts at its 'batch: run' line.
+    $parts = @(foreach ($run in $Batch.Runs) { ,[Collections.Generic.List[string]]::new() })
+    $index = -1
+    foreach ($line in $log) {
+        if ($line -match 'pvw: batch: run (\d+) of') { $index = [int]$Matches[1] - 1; continue }
+        if ($index -ge 0) { $parts[$index].Add($line) }
+    }
+    for ($i = 0; $i -lt $Batch.Runs.Count; ++$i) {
+        $run = $Batch.Runs[$i]
+        $run.Log = $parts[$i].ToArray()
+        if ($run.Image -and -not (Test-Path $run.Image)) { throw "pvw did not save $($run.Image)" }
+        if ($run.Log -match 'matched no panel') { throw "pvw saved the window instead of the '$($run.View)' view for '$($run.What)'" }
+    }
 }
 
 $methods = @(
@@ -238,14 +241,6 @@ $pattern = 'quality: frame FLIP (\S+) SSIM (\S+) PSNR \S+ RMSE \S+ \| hole FLIP 
 # The methods of the paper, whose holes form the shared hole region.
 $paperMethods = $methods[0..3]
 
-# Runs one method and returns its log. With $Mask the hole scores are taken over that mask;
-# with $Prefix the intermediate images are written.
-function Invoke-Method($Arguments, [string] $What, [string] $Image, [string] $View, [string] $Mask, [string] $Prefix) {
-    if ($Mask) { $Arguments += @('--hole-mask', $Mask) }
-    if ($Prefix) { $Arguments += @('--dump-intermediates', $Prefix) }
-    return Invoke-Pvw $Arguments $What $Image $View
-}
-
 # The quality line of a log.
 function Get-Quality($Log, [string] $What) {
     $line = $Log | Select-String $pattern | Select-Object -Last 1
@@ -253,31 +248,36 @@ function Get-Quality($Log, [string] $What) {
     return $line.Matches[0].Groups
 }
 
-# Scores of every method over the frame and over the shared hole region. The methods of the
-# paper run first, each with its own mask, and the union of their masks is written to $MaskPath;
-# they are then scored once more over it, and the other methods over it directly. Returns, per
-# method key, the log of the run that produced the image and the quality line over the shared
-# region.
-function Invoke-Methods($Common, [string] $What, [string] $ImageOf, [string] $PrefixOf, [string] $View,
-                        [string] $MaskPath, [string] $Scratch) {
+# Adds the runs that score every method over the frame and over the shared hole region. The
+# methods of the paper run first, each with its own mask, and the union of their masks is written
+# to $MaskPath; they are then scored once more over it, and the other methods over it directly.
+# Returns, per method key, the index of the run that produced the image and of the run that scored
+# the shared region.
+function Add-Methods($Batch, $Common, [string] $What, [string] $ImageOf, [string] $PrefixOf, [string] $View,
+                     [string] $MaskPath) {
     $runs = @{}
     foreach ($m in $paperMethods) {
-        $runs[$m.Key] = @{ Log = Invoke-Method ($Common + $m.Args) "${What}: $($m.Name)" ($ImageOf -f $m.Key) $View '' ($PrefixOf -f $m.Key) }
+        $index = Add-Run $Batch ($Common + $m.Args + @('--dump-intermediates', ($PrefixOf -f $m.Key))) `
+                         "${What}: $($m.Name)" ($ImageOf -f $m.Key) $View
+        $runs[$m.Key] = @{ Image = $index }
     }
-    $masks = [string[]] @($paperMethods | ForEach-Object { ($PrefixOf -f $_.Key) + 'hole_mask.bmp' })
-    foreach ($mask in $masks) { if (-not (Test-Path $mask)) { throw "pvw did not save $mask" } }
-    $count = [ImageCompare]::MaskUnion($masks, $MaskPath)
+    Add-MaskUnion $Batch $MaskPath ([string[]] @($paperMethods | ForEach-Object { ($PrefixOf -f $_.Key) + 'hole_mask.bmp' }))
+    $mask = @('--hole-mask', $MaskPath)
     foreach ($m in $methods) {
         if ($runs.ContainsKey($m.Key)) {
-            $log = Invoke-Method ($Common + $m.Args) "${What}: $($m.Name), shared hole region" $Scratch $View $MaskPath ''
-            $runs[$m.Key].Hole = Get-Quality $log $m.Name
+            $runs[$m.Key].Hole = Add-Run $Batch ($Common + $m.Args + $mask) "${What}: $($m.Name), shared hole region"
         } else {
-            $log = Invoke-Method ($Common + $m.Args) "${What}: $($m.Name)" ($ImageOf -f $m.Key) $View $MaskPath ($PrefixOf -f $m.Key)
-            $runs[$m.Key] = @{ Log = $log; Hole = Get-Quality $log $m.Name }
+            $index = Add-Run $Batch ($Common + $m.Args + $mask + @('--dump-intermediates', ($PrefixOf -f $m.Key))) `
+                             "${What}: $($m.Name)" ($ImageOf -f $m.Key) $View
+            $runs[$m.Key] = @{ Image = $index; Hole = $index }
         }
     }
-    Remove-Item $Scratch -ErrorAction SilentlyContinue
-    return @{ Runs = $runs; MaskPx = $count }
+    return $runs
+}
+
+# Logs of a method's runs, after the batch has been executed.
+function Get-MethodLogs($Batch, $Runs, [string] $Key) {
+    @{ Log = $Batch.Runs[$Runs[$Key].Image].Log; HoleLog = $Batch.Runs[$Runs[$Key].Hole].Log }
 }
 
 function Get-Settings($View) {
@@ -298,27 +298,37 @@ function Get-Settings($View) {
     }
 }
 
-# Renders the target eye directly and with the four methods, and writes the images, the table
-# and the JSON file of one viewpoint to $outDir.
-function Invoke-Viewpoint($View, [string] $outDir) {
+# Adds the runs of the lateral setting of one viewpoint: the target eye rendered directly and
+# synthesized with the four methods. Write-Viewpoint writes the table and the JSON file afterwards.
+function Add-Viewpoint($Batch, $View, [string] $outDir) {
     $common = Get-ViewArguments $View
     $midDir = Join-Path $outDir 'intermediate'
     New-Item -ItemType Directory -Force $midDir | Out-Null
 
     $truth = Join-Path $outDir 'ground_truth.bmp'
-    Invoke-Pvw ($common + @('--warp-mode', 'none')) "$($View.Id): ground truth (right eye rendered directly)" $truth | Out-Null
+    Add-Run $Batch ($common + @('--warp-mode', 'none')) "$($View.Id): ground truth (right eye rendered directly)" $truth | Out-Null
 
     foreach ($m in $methods) { Remove-Item (Join-Path $midDir "$($m.Key)_*.bmp") -ErrorAction SilentlyContinue }
-    $scored = Invoke-Methods ($common + $warp + $measure) $View.Id (Join-Path $outDir '{0}.bmp') `
-                             (Join-Path $midDir '{0}_') 'Right' (Join-Path $outDir 'hole_mask.bmp') (Join-Path $outDir 'scoring.bmp')
+    $runs = Add-Methods $Batch ($common + $warp + $measure) $View.Id (Join-Path $outDir '{0}.bmp') `
+                        (Join-Path $midDir '{0}_') 'Right' (Join-Path $outDir 'hole_mask.bmp')
+    return @{ View = $View; Dir = $outDir; Truth = $truth; Runs = $runs }
+}
 
+# Writes the images' scores, the table and the JSON file of one viewpoint.
+function Write-Viewpoint($Batch, $Plan) {
+    $View   = $Plan.View
+    $outDir = $Plan.Dir
+    $truth  = $Plan.Truth
+    $midDir = Join-Path $outDir 'intermediate'
+    $maskPx = [ImageCompare]::MaskCount((Join-Path $outDir 'hole_mask.bmp'))
     $rows    = @()
     $entries = @()
     foreach ($m in $methods) {
         $image = Join-Path $outDir "$($m.Key).bmp"
-        $log   = $scored.Runs[$m.Key].Log
+        $logs  = Get-MethodLogs $Batch $Plan.Runs $m.Key
+        $log   = $logs.Log
         $g     = Get-Quality $log $m.Name
-        $hole  = $scored.Runs[$m.Key].Hole
+        $hole  = Get-Quality $logs.HoleLog $m.Name
         $own   = [ImageCompare]::MaskCount((Join-Path $midDir "$($m.Key)_hole_mask.bmp"))
         $psnr = [ImageCompare]::Psnr($image, $truth).ToString('F3', [cultureinfo]::InvariantCulture)
         $rows += [pscustomobject]@{
@@ -361,7 +371,7 @@ function Invoke-Viewpoint($View, [string] $outDir) {
     $document = [ordered]@{
         settings     = Get-Settings $View
         ground_truth = 'ground_truth.bmp'
-        hole_region  = [ordered]@{ image = 'hole_mask.bmp'; px = $scored.MaskPx
+        hole_region  = [ordered]@{ image = 'hole_mask.bmp'; px = $maskPx
                                    methods = @($paperMethods | ForEach-Object { $_.Key }) }
         methods      = $entries
     }
@@ -372,9 +382,9 @@ function Invoke-Viewpoint($View, [string] $outDir) {
 $centerAlpha   = 1.05
 $centerZOffset = 0.5
 
-# Center warping of one viewpoint, written to $outDir\center. Returns the path of its JSON file
-# relative to $outDir.
-function Invoke-CenterViewpoint($View, [string] $outDir) {
+# Adds the runs of center warping of one viewpoint, written to $outDir\center by
+# Write-CenterViewpoint.
+function Add-CenterViewpoint($Batch, $View, [string] $outDir) {
     $dir    = Join-Path $outDir 'center'
     $midDir = Join-Path $dir 'intermediate'
     New-Item -ItemType Directory -Force $midDir | Out-Null
@@ -394,33 +404,43 @@ function Invoke-CenterViewpoint($View, [string] $outDir) {
                  [Math]::Round($View.Pos[2] - [Math]::Cos($yaw) * $half, 6))
     $direct  = (Get-ViewArguments $View $leftEye) + @('--warp-mode', 'none')
     $truth   = @{ left = Join-Path $dir 'ground_truth_left.bmp'; right = Join-Path $dir 'ground_truth_right.bmp' }
-    Invoke-Pvw $direct "$($View.Id), center: left eye rendered directly" $truth.left 'Left' | Out-Null
-    Invoke-Pvw $direct "$($View.Id), center: right eye rendered directly" $truth.right 'Right' | Out-Null
-
-    $log = Invoke-Pvw ($common + $warp + $methods[3].Args) "$($View.Id), center: center view" (Join-Path $dir 'center_view.bmp') 'Center reference'
-    $size = $log | Select-String 'center view (\d+) x (\d+)' | Select-Object -Last 1
-    if (-not $size) { throw 'no center view size in the log' }
+    Add-Run $Batch $direct "$($View.Id), center: left eye rendered directly" $truth.left 'Left' | Out-Null
+    Add-Run $Batch $direct "$($View.Id), center: right eye rendered directly" $truth.right 'Right' | Out-Null
+    $centerRun = Add-Run $Batch ($common + $warp + $methods[3].Args) "$($View.Id), center: center view" `
+                         (Join-Path $dir 'center_view.bmp') 'Center reference'
 
     # Each eye has its own shared hole region, from the methods of the paper for that eye.
-    $scored = @{}
-    $maskPx = [ordered]@{}
+    $runs = @{}
     foreach ($eye in 'left', 'right') {
         foreach ($m in $methods) { Remove-Item (Join-Path $midDir "$($m.Key)_${eye}_*.bmp") -ErrorAction SilentlyContinue }
         $panel = if ($eye -eq 'left') { 'Left' } else { 'Right' }
-        $scored[$eye] = Invoke-Methods ($common + $warp + $measure + @('--center-eye', $eye)) "$($View.Id), center, $eye eye" `
-                                       (Join-Path $dir "{0}_$eye.bmp") (Join-Path $midDir "{0}_${eye}_") $panel `
-                                       (Join-Path $dir "hole_mask_$eye.bmp") (Join-Path $dir 'scoring.bmp')
-        $maskPx[$eye] = $scored[$eye].MaskPx
+        $runs[$eye] = Add-Methods $Batch ($common + $warp + $measure + @('--center-eye', $eye)) "$($View.Id), center, $eye eye" `
+                                  (Join-Path $dir "{0}_$eye.bmp") (Join-Path $midDir "{0}_${eye}_") $panel `
+                                  (Join-Path $dir "hole_mask_$eye.bmp")
     }
+    return @{ View = $View; Dir = $dir; Truth = $truth; CenterRun = $centerRun; Runs = $runs }
+}
+
+# Writes the scores and the JSON file of center warping of one viewpoint.
+function Write-CenterViewpoint($Batch, $Plan) {
+    $View   = $Plan.View
+    $dir    = $Plan.Dir
+    $truth  = $Plan.Truth
+    $midDir = Join-Path $dir 'intermediate'
+    $size = $Batch.Runs[$Plan.CenterRun].Log | Select-String 'center view (\d+) x (\d+)' | Select-Object -Last 1
+    if (-not $size) { throw 'no center view size in the log' }
+    $maskPx = [ordered]@{}
+    foreach ($eye in 'left', 'right') { $maskPx[$eye] = [ImageCompare]::MaskCount((Join-Path $dir "hole_mask_$eye.bmp")) }
 
     $entries = @()
     foreach ($m in $methods) {
         $eyes = [ordered]@{}
         foreach ($eye in 'left', 'right') {
             $image = Join-Path $dir "$($m.Key)_$eye.bmp"
-            $log   = $scored[$eye].Runs[$m.Key].Log
+            $logs  = Get-MethodLogs $Batch $Plan.Runs[$eye] $m.Key
+            $log   = $logs.Log
             $g     = Get-Quality $log "$($m.Name), $eye eye"
-            $hole  = $scored[$eye].Runs[$m.Key].Hole
+            $hole  = Get-Quality $logs.HoleLog "$($m.Name), $eye eye"
             $own   = [ImageCompare]::MaskCount((Join-Path $midDir "$($m.Key)_${eye}_hole_mask.bmp"))
             $files = [ordered]@{ result = "$($m.Key)_$eye.bmp" }
             foreach ($v in $views) {
@@ -469,10 +489,19 @@ function Invoke-CenterViewpoint($View, [string] $outDir) {
     Write-Host "wrote $json"
 }
 
+# Measures one viewpoint, with center warping when -Center is given, in one process.
+function Invoke-Viewpoint($View, [string] $outDir) {
+    $batch = New-Batch
+    $plan = Add-Viewpoint $batch $View $outDir
+    $centerPlan = if ($Center) { Add-CenterViewpoint $batch $View $outDir }
+    Invoke-Batch $batch $View.Id (Join-Path $outDir 'batch.txt')
+    Write-Viewpoint $batch $plan
+    if ($centerPlan) { Write-CenterViewpoint $batch $centerPlan }
+}
+
 $requested = @($Viewpoints | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($requested.Count -eq 0) {
     Invoke-Viewpoint $table[0] $resultsDir
-    if ($Center) { Invoke-CenterViewpoint $table[0] $resultsDir }
     return
 }
 
@@ -485,10 +514,7 @@ $selected = if ($requested -contains 'all') { $table } else {
 }
 
 # viewpoints.json lists every viewpoint that has been rendered, including those of earlier runs.
-foreach ($view in $selected) {
-    Invoke-Viewpoint $view (Join-Path $resultsDir $view.Id)
-    if ($Center) { Invoke-CenterViewpoint $view (Join-Path $resultsDir $view.Id) }
-}
+foreach ($view in $selected) { Invoke-Viewpoint $view (Join-Path $resultsDir $view.Id) }
 $index = @(foreach ($view in $table) {
     if (Test-Path (Join-Path $resultsDir "$($view.Id)\quality_table.json")) {
         $entry = [ordered]@{ id = $view.Id; label = $view.Label; scene = $view.Scene; dir = $view.Id; settings = Get-Settings $view }

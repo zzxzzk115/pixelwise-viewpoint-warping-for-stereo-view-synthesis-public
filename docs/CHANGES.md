@@ -9,6 +9,10 @@ now scored over the union of the holes of the four methods of the paper, which i
 Table III of the paper. `--hole-mask` gives the application that region; the full-image scores
 are unchanged.
 
+`--batch` runs a list of runs in one process, which loads the scene once, and `--headless` renders
+without a window, so that the measurements also run on a machine without a display. The quality
+script uses both, one process per viewpoint, and gives the same images as before.
+
 ## Differences from the paper and known limitations
 
 Metrics computed by the application. The quality values that the application logs are not the

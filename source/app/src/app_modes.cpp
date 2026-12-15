@@ -29,7 +29,9 @@ namespace pvw
                             m_RenderSettings,
                             m_GpuProfiler};
 #if defined(VRF_WITH_IMGUI)
-        context.imgui = std::span {m_ImGui};
+        // With --headless the ImGui renderers are not created and no panel is registered.
+        if (!m_Options.headless)
+            context.imgui = std::span {m_ImGui};
 #endif
         context.sharedAssets = &m_SharedAssets;
         context.actions      = this;
@@ -78,7 +80,7 @@ namespace pvw
         if (m_Mode)
         {
             AppContext context    = makeContext();
-            context.windowExtent  = m_Window ? m_Window->Extent() : vrf::Extent2D {};
+            context.windowExtent  = frameExtent();
             context.sceneOverride = m_Options.scene;
             m_Frames.WaitAll();
             m_Device.WaitIdle();
@@ -111,7 +113,7 @@ namespace pvw
     void App::attachMode()
     {
         AppContext context    = makeContext();
-        context.windowExtent  = m_Window ? m_Window->Extent() : vrf::Extent2D {};
+        context.windowExtent  = frameExtent();
         context.sceneOverride = m_Options.scene;
         m_Mode                = std::move(m_NextMode);
         m_Mode->onAttach(context);

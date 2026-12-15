@@ -73,6 +73,13 @@ while [ $# -gt 0 ]; do
 done
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# Paths in the batch file reach the application without the path translation of MSYS (Git Bash on
+# Windows), so they are written in the form C:/... there.
+if command -v cygpath >/dev/null 2>&1; then
+    root="$(cygpath -m "$root")"
+    [ -z "$bistro_scene" ] || bistro_scene="$(cygpath -m "$bistro_scene")"
+    [ -z "$env_map" ] || env_map="$(cygpath -m "$env_map")"
+fi
 
 exe=""
 for candidate in "$root"/build/*/*/release/pvw/pvw "$root"/build/*/*/release/pvw/pvw.exe; do
@@ -138,63 +145,29 @@ print("%.3f" % (10.0 * math.log10(255.0 * 255.0 / mse)))
 PY
 }
 
-# mask_tool count <mask> | mask_tool union <output> <mask>...: the pixels of a hole mask written by
-# pvw (red channel above 127), or the union of several written as a 24-bit BMP, whose pixel count
-# is printed.
-mask_tool() {
-    "$python" - "$@" <<'PY'
+# mask_count <mask>: the pixels of a hole mask written by pvw (red channel above 127).
+mask_count() {
+    "$python" - "$1" <<'PY'
 import struct
 import sys
 
-
-def load(path):
-    with open(path, "rb") as file:
-        data = file.read()
-    if data[:2] != b"BM":
-        raise SystemExit(path + " is not a BMP file")
-    offset, = struct.unpack_from("<I", data, 10)
-    width, height = struct.unpack_from("<ii", data, 18)
-    bits, compression = struct.unpack_from("<HI", data, 28)
-    if bits not in (24, 32) or compression not in (0, 3):
-        raise SystemExit(path + ": unsupported BMP encoding")
-    channels = bits // 8
-    stride = (width * channels + 3) & ~3
-    rows = abs(height)
-    # Hole flags (0 or 1) per row, in file order.
-    flag = bytes(1 if v > 127 else 0 for v in range(256))
-    holes = []
-    for y in range(rows):
-        row = data[offset + y * stride:offset + y * stride + width * channels]
-        holes.append(row[2::channels].translate(flag))
-    return width, height, holes
-
-
-if sys.argv[1] == "count":
-    print(sum(sum(row) for row in load(sys.argv[2])[2]))
-    raise SystemExit(0)
-
-output = sys.argv[2]
-union = None
-for path in sys.argv[3:]:
-    width, height, holes = load(path)
-    if union is None:
-        size, union = (width, height), holes
-    elif (width, height) != size:
-        raise SystemExit("mask sizes differ")
-    else:
-        union = [(int.from_bytes(a, "little") | int.from_bytes(b, "little")).to_bytes(len(a), "little")
-                 for a, b in zip(union, holes)]
-width, height = size
-stride = (width * 3 + 3) & ~3
-red = bytes(255 if v else 0 for v in range(256))
-with open(output, "wb") as file:
-    file.write(b"BM" + struct.pack("<IHHI", 54 + stride * abs(height), 0, 0, 54))
-    file.write(struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, stride * abs(height), 0, 0, 0, 0))
-    for row in union:
-        line = bytearray(stride)
-        line[2:width * 3:3] = row.translate(red)
-        file.write(line)
-print(sum(sum(row) for row in union))
+with open(sys.argv[1], "rb") as file:
+    data = file.read()
+if data[:2] != b"BM":
+    raise SystemExit(sys.argv[1] + " is not a BMP file")
+offset, = struct.unpack_from("<I", data, 10)
+width, height = struct.unpack_from("<ii", data, 18)
+bits, compression = struct.unpack_from("<HI", data, 28)
+if bits not in (24, 32) or compression not in (0, 3):
+    raise SystemExit(sys.argv[1] + ": unsupported BMP encoding")
+channels = bits // 8
+stride = (width * channels + 3) & ~3
+flag = bytes(1 if v > 127 else 0 for v in range(256))
+count = 0
+for y in range(abs(height)):
+    row = data[offset + y * stride:offset + y * stride + width * channels]
+    count += sum(row[2::channels].translate(flag))
+print(count)
 PY
 }
 
@@ -212,26 +185,81 @@ table=(
 eye_separation=0.065
 widening=0.35
 
-log="$results_dir/.pvw.log"
+# The runs of one viewpoint are executed in one process (--batch), which loads the scene once and
+# renders without a window (--headless). Each run renders 32 frames from a freshly attached mode,
+# as a separate process would; the images are identical to those of separate processes.
+# batch_reset <file>: starts a batch written to <file>.
+batch_reset() {
+    batch_file="$1"
+    : >"$batch_file"
+    batch_what=()
+    batch_image=()
+    batch_view=()
+    batch_logs=()
+}
 
-# run_pvw <description> <image> <view> <arguments...>: runs the application, saves the viewport
-# panel whose label contains <view> and leaves the output in $log.
-run_pvw() {
-    local what="$1" image="$2" view="$3"
-    shift 3
-    echo "running: $what"
-    # An image left by an earlier run must not be mistaken for the result of this one.
-    rm -f "$image"
+# add_run <description> <image> <view> <logs> <arguments...>: adds a run. With an <image> the
+# viewport panel whose label contains <view> is saved to it; its log is copied to each file of the
+# space-separated list <logs>.
+add_run() {
+    local what="$1" image="$2" view="$3" logs="$4" word line=''
+    shift 4
+    if [ -n "$image" ]; then
+        # An image left by an earlier run must not be mistaken for the result of this one.
+        rm -f "$image"
+        set -- "$@" --dump-view "$view" --dump-frame "$image"
+    fi
+    for word in "$@"; do
+        case "$word" in
+            *[[:space:]]*) line="$line \"$word\"" ;;
+            *) line="$line $word" ;;
+        esac
+    done
+    echo "${line# }" >>"$batch_file"
+    batch_what+=("$what")
+    batch_image+=("$image")
+    batch_view+=("$view")
+    batch_logs+=("$logs")
+}
+
+# add_union <output> <masks...>: adds a line that writes the union of hole masks to <output>.
+add_union() {
+    local word line='union'
+    rm -f "$1"
+    for word in "$@"; do
+        case "$word" in
+            *[[:space:]]*) line="$line \"$word\"" ;;
+            *) line="$line $word" ;;
+        esac
+    done
+    echo "$line" >>"$batch_file"
+}
+
+# run_batch <description>: executes the batch and copies the log of each run.
+run_batch() {
+    local log="$batch_file.log" i n part
+    echo "running: $1 (${#batch_what[@]} runs in one process)"
     # The application logs to stderr.
-    if ! "$exe" "$@" --dump-view "$view" --dump-frame "$image" >"$log" 2>&1; then
-        echo "pvw failed for '$what'" >&2
+    if ! "$exe" --headless --batch "$batch_file" >"$log" 2>&1; then
+        tail -n 20 "$log" >&2
+        echo "pvw failed for '$1'" >&2
         exit 1
     fi
-    [ -f "$image" ] || { echo "pvw did not save $image" >&2; exit 1; }
-    if grep -q 'matched no panel' "$log"; then
-        echo "pvw saved the window instead of the '$view' view for '$what'" >&2
-        exit 1
-    fi
+    for i in "${!batch_what[@]}"; do
+        n=$((i + 1))
+        # The log of a run starts at its 'batch: run' line.
+        part="$(awk -v n="$n" '/pvw: batch: run [0-9]+ of/ { split($0, a, "pvw: batch: run "); split(a[2], b, " "); r = b[1] + 0; next } r == n' "$log")"
+        if [ -n "${batch_image[$i]}" ] && [ ! -f "${batch_image[$i]}" ]; then
+            echo "pvw did not save ${batch_image[$i]}" >&2
+            exit 1
+        fi
+        if printf '%s\n' "$part" | grep -q 'matched no panel'; then
+            echo "pvw saved the window instead of the '${batch_view[$i]}' view for '${batch_what[$i]}'" >&2
+            exit 1
+        fi
+        for file in ${batch_logs[$i]}; do printf '%s\n' "$part" >"$file"; done
+    done
+    rm -f "$batch_file" "$log"
 }
 
 names=('Mesh-based warping' '2x2 depth splatting' 'Iterative depth (single layer)' 'Ours')
@@ -321,12 +349,12 @@ quality_values() {
     echo "$values"
 }
 
-# score_methods <logs> <directory> <suffix> <intermediate directory> <panel> <mask> <description>
-# <arguments...>: runs every method and keeps, per method key, the log of the run that produced
-# its image as <logs>/<key>.log and the log with the scores over the shared hole region as
-# <logs>/<key>.hole.log. The methods run first, each with its own mask; the union of their masks
-# is written to <mask>, and its pixel count to mask_px. They are then scored once more over it.
-score_methods() {
+# add_methods <logs> <directory> <suffix> <intermediate directory> <panel> <mask> <description>
+# <arguments...>: adds the runs of the four methods, which leave per method key the log of the run
+# that produced its image as <logs>/<key>.log and the log with the scores over the shared hole
+# region as <logs>/<key>.hole.log. The methods run first, each with its own mask; the union of
+# their masks is written to <mask>. They are then scored once more over it.
+add_methods() {
     local logs="$1" dir="$2" suffix="$3" mid="$4" panel="$5" mask="$6" what="$7"
     shift 7
     local i key masks=()
@@ -335,43 +363,43 @@ score_methods() {
         key="${keys[$i]}"
         rm -f "$mid/${key}${suffix}_"*.bmp
         # shellcheck disable=SC2086  # the method arguments are split on purpose
-        run_pvw "$what: ${names[$i]}" "$dir/${key}${suffix}.bmp" "$panel" "$@" ${methods[$i]} \
+        add_run "$what: ${names[$i]}" "$dir/${key}${suffix}.bmp" "$panel" "$logs/$key.log" "$@" ${methods[$i]} \
                 --dump-intermediates "$mid/${key}${suffix}_"
-        cp "$log" "$logs/$key.log"
         masks+=("$mid/${key}${suffix}_hole_mask.bmp")
-        [ -f "$mid/${key}${suffix}_hole_mask.bmp" ] || { echo "pvw did not save the hole mask of '${names[$i]}'" >&2; exit 1; }
     done
-    mask_px="$(mask_tool union "$mask" "${masks[@]}")"
+    add_union "$mask" "${masks[@]}"
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
         # shellcheck disable=SC2086
-        run_pvw "$what: ${names[$i]}, shared hole region" "$dir/scoring.bmp" "$panel" "$@" ${methods[$i]} \
+        add_run "$what: ${names[$i]}, shared hole region" '' "$panel" "$logs/$key.hole.log" "$@" ${methods[$i]} \
                 --hole-mask "$mask"
-        cp "$log" "$logs/$key.hole.log"
     done
-    rm -f "$dir/scoring.bmp" "$log"
 }
 
 # paper_keys_json: the keys of the methods of the paper as a JSON array.
 paper_keys_json() { printf '["%s", "%s", "%s", "%s"]' "${keys[0]}" "${keys[1]}" "${keys[2]}" "${keys[3]}"; }
 
-# run_viewpoint <row> <directory>: renders the target eye directly and with the four methods, and
-# writes the images, the table and the JSON file of one viewpoint.
-run_viewpoint() {
-    local id label scene profile width height fov lights sky pos yaw pitch
-    IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
-    local out_dir="$2"
+# add_viewpoint <row> <directory>: adds the runs of the lateral setting of one viewpoint, the
+# target eye rendered directly and synthesized with the four methods. write_viewpoint writes the
+# table and the JSON file afterwards.
+add_viewpoint() {
+    local id="${1%%|*}" out_dir="$2"
     local common
     mkdir -p "$out_dir/intermediate"
-
     view_args "$1" ""
+    add_run "$id: ground truth (right eye rendered directly)" "$out_dir/ground_truth.bmp" Right '' \
+            "${common[@]}" --warp-mode none
+    add_methods "$out_dir/.logs" "$out_dir" "" "$out_dir/intermediate" Right "$out_dir/hole_mask.bmp" "$id" \
+                "${common[@]}" "${warp[@]}" "${measure[@]}"
+}
 
+# write_viewpoint <row> <directory>: writes the scores, the table and the JSON file of one
+# viewpoint.
+write_viewpoint() {
+    local out_dir="$2"
     local truth="$out_dir/ground_truth.bmp"
-    run_pvw "$id: ground truth (right eye rendered directly)" "$truth" Right "${common[@]}" --warp-mode none
-
     local logs="$out_dir/.logs" mask_px
-    score_methods "$logs" "$out_dir" "" "$out_dir/intermediate" Right "$out_dir/hole_mask.bmp" "$id" \
-                  "${common[@]}" "${warp[@]}" "${measure[@]}"
+    mask_px="$(mask_count "$out_dir/hole_mask.bmp")"
 
     local csv="$out_dir/quality_table.csv"
     local json="$out_dir/quality_table.json"
@@ -393,7 +421,7 @@ run_viewpoint() {
         read -r flip ssim _ _ _ _ <<<"$values"
         values="$(quality_values "$logs/$key.hole.log" "${names[$i]}")" || exit 1
         read -r _ _ hole_flip hole_ssim hole_psnr _ <<<"$values"
-        holes="$(mask_tool count "$out_dir/intermediate/${key}_hole_mask.bmp")"
+        holes="$(mask_count "$out_dir/intermediate/${key}_hole_mask.bmp")"
         score="$(psnr "$image" "$truth")"
         echo "\"${names[$i]}\",\"$score\",\"$ssim\",\"$flip\",\"$holes\"" >>"$csv"
 
@@ -420,13 +448,14 @@ run_viewpoint() {
     echo "wrote $json"
 }
 
-# run_center <row> <directory>: center warping of one viewpoint, written to <directory>/center.
-run_center() {
+# add_center <row> <directory>: adds the runs of center warping of one viewpoint, written to
+# <directory>/center by write_center.
+add_center() {
     local id label scene profile width height fov lights sky pos yaw pitch
     IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
     local dir="$2/center"
     local common
-    mkdir -p "$dir/intermediate"
+    mkdir -p "$dir/intermediate" "$dir/.logs_left"
 
     # Without warping the camera is the left eye and the right eye is one eye separation to its
     # right. Moving it half a separation to the left of the head center gives the two eyes of
@@ -437,28 +466,36 @@ x, y, z, yaw, half = (float(v) for v in sys.argv[1:])
 yaw = math.radians(yaw)
 print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half))' $pos "$yaw" "$("$python" -c "print($eye_separation / 2)")")"
     view_args "$1" "$left_eye"
-    run_pvw "$id, center: left eye rendered directly" "$dir/ground_truth_left.bmp" Left "${common[@]}" --warp-mode none
-    run_pvw "$id, center: right eye rendered directly" "$dir/ground_truth_right.bmp" Right "${common[@]}" --warp-mode none
+    add_run "$id, center: left eye rendered directly" "$dir/ground_truth_left.bmp" Left '' "${common[@]}" --warp-mode none
+    add_run "$id, center: right eye rendered directly" "$dir/ground_truth_right.bmp" Right '' "${common[@]}" --warp-mode none
 
     # The pose is passed explicitly for every run, also for the spawn viewpoint, so that the
     # directly rendered eyes and the center view share it exactly.
     view_args "$1" "$pos"
     local center_warp=(--warp-mode center --center-alpha "$center_alpha" --center-z-offset "$center_z_offset")
     # shellcheck disable=SC2086  # the method arguments are split on purpose
-    run_pvw "$id, center: center view" "$dir/center_view.bmp" 'Center reference' "${common[@]}" "${center_warp[@]}" ${methods[3]}
-    local size
-    size="$(sed -n 's/.*center view \([0-9]*\) x \([0-9]*\).*/\1 \2/p' "$log" | tail -n 1)"
-    [ -n "$size" ] || { echo "no center view size in the log" >&2; exit 1; }
+    add_run "$id, center: center view" "$dir/center_view.bmp" 'Center reference' "$dir/.logs_left/center_view.log" \
+            "${common[@]}" "${center_warp[@]}" ${methods[3]}
 
     # Each eye has its own shared hole region, from the four methods for that eye.
-    local eye panel mask_px mask_left mask_right
+    local eye panel
     for eye in left right; do
         panel=Right
         [ "$eye" = right ] || panel=Left
-        score_methods "$dir/.logs_$eye" "$dir" "_$eye" "$dir/intermediate" "$panel" "$dir/hole_mask_$eye.bmp" \
-                      "$id, center, $eye eye" "${common[@]}" "${center_warp[@]}" "${measure[@]}" --center-eye "$eye"
-        if [ "$eye" = left ]; then mask_left="$mask_px"; else mask_right="$mask_px"; fi
+        add_methods "$dir/.logs_$eye" "$dir" "_$eye" "$dir/intermediate" "$panel" "$dir/hole_mask_$eye.bmp" \
+                    "$id, center, $eye eye" "${common[@]}" "${center_warp[@]}" "${measure[@]}" --center-eye "$eye"
     done
+}
+
+# write_center <row> <directory>: writes the scores and the JSON file of center warping of one
+# viewpoint.
+write_center() {
+    local dir="$2/center"
+    local size mask_left mask_right
+    size="$(sed -n 's/.*center view \([0-9]*\) x \([0-9]*\).*/\1 \2/p' "$dir/.logs_left/center_view.log" | tail -n 1)"
+    [ -n "$size" ] || { echo "no center view size in the log" >&2; exit 1; }
+    mask_left="$(mask_count "$dir/hole_mask_left.bmp")"
+    mask_right="$(mask_count "$dir/hole_mask_right.bmp")"
 
     local json="$dir/quality_table.json"
     {
@@ -470,7 +507,7 @@ print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half)
         printf '  "hole_region": {"left": {"image": "hole_mask_left.bmp", "px": %s}, "right": {"image": "hole_mask_right.bmp", "px": %s}, "methods": %s},\n  "methods": [\n' \
                "$mask_left" "$mask_right" "$(paper_keys_json)"
     } >"$json"
-    local i key logs image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
+    local i key logs image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file eye
     echo 'Method, eye: PSNR_dB, Hole_px'
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
@@ -483,7 +520,7 @@ print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half)
             read -r flip ssim _ _ _ _ <<<"$values"
             values="$(quality_values "$logs/$key.hole.log" "${names[$i]}, $eye eye")" || exit 1
             read -r _ _ hole_flip hole_ssim hole_psnr _ <<<"$values"
-            holes="$(mask_tool count "$dir/intermediate/${key}_${eye}_hole_mask.bmp")"
+            holes="$(mask_count "$dir/intermediate/${key}_${eye}_hole_mask.bmp")"
             score="$(psnr "$image" "$dir/ground_truth_$eye.bmp")"
             echo "${names[$i]}, $eye: $score, $holes"
 
@@ -511,9 +548,19 @@ print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half)
     echo "wrote $json"
 }
 
+# measure <row> <directory>: measures one viewpoint, with center warping when --center is given, in
+# one process.
+measure_viewpoint() {
+    batch_reset "$2/batch.txt"
+    add_viewpoint "$1" "$2"
+    if "$center"; then add_center "$1" "$2"; fi
+    run_batch "${1%%|*}"
+    write_viewpoint "$1" "$2"
+    if "$center"; then write_center "$1" "$2"; fi
+}
+
 if [ -z "$viewpoints" ]; then
-    run_viewpoint "${table[0]}" "$results_dir"
-    if "$center"; then run_center "${table[0]}" "$results_dir"; fi
+    measure_viewpoint "${table[0]}" "$results_dir"
     exit 0
 fi
 
@@ -529,13 +576,9 @@ done
 for row in "${table[@]}"; do
     id="${row%%|*}"
     case ",$viewpoints," in
-        *",all,"* | *",$id,"*)
-            run_viewpoint "$row" "$results_dir/$id"
-            if "$center"; then run_center "$row" "$results_dir/$id"; fi
-            ;;
+        *",all,"* | *",$id,"*) measure_viewpoint "$row" "$results_dir/$id" ;;
     esac
 done
-
 # viewpoints.json lists every viewpoint that has been rendered, including those of earlier runs.
 index="$results_dir/viewpoints.json"
 first=true

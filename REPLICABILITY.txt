@@ -38,11 +38,12 @@ Replicating a result
   error map, hole mask) to results\intermediate\ and writes results\quality_table.json, which
   adds the scores over the hole region and the image file names. As in the paper, the hole
   region is the union of the holes of the four methods (results\hole_mask.bmp), the same for
-  every method. It takes about two and a half minutes and writes about 1.4 GB.
+  every method. The runs share one process, which loads the scene once and opens no window;
+  they take about half a minute and write about 1.4 GB.
 
   The first run on a machine takes about a minute and a half longer: the application compresses
-  the scene textures once and stores them (about 2 GB) in %LOCALAPPDATA%\vrf. Its window shows
-  "Loading scene" with the progress during that time; later runs load in about ten seconds.
+  the scene textures once and stores them (about 2 GB) in %LOCALAPPDATA%\vrf. Later runs load
+  it in about ten seconds.
 
   Expected output (PSNR in dB / FLIP; published values in parentheses):
        Mesh-based warping              37.357 (37.334)   0.0190 (0.01862)

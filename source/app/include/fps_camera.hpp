@@ -47,10 +47,13 @@ namespace pvw
             return glm::lookAt(m_Position, m_Position + forward(), glm::vec3 {0.0f, 1.0f, 0.0f});
         }
 
-        // Reads ImGui input. Does nothing while the UI captures the keyboard or text input.
+        // Reads ImGui input. Does nothing while the UI captures the keyboard or text input, or
+        // without a UI (--headless).
         void update(const float dt)
         {
 #if defined(VRF_WITH_IMGUI)
+            if (ImGui::GetCurrentContext() == nullptr)
+                return;
             const ImGuiIO& io = ImGui::GetIO();
 
             // Mouse look while the right button is held.

@@ -76,6 +76,13 @@ namespace pvw
             program.add_argument("--mode").default_value(std::string {"debug"}).help("startup mode: " + modeNames);
             program.add_argument("--sim").default_value(false).implicit_value(true).help(
                 "do not probe OpenXR; the stereo modes use the desktop simulator rig");
+            program.add_argument("--headless")
+                .default_value(false)
+                .implicit_value(true)
+                .help("open no window and draw no UI; the frames are rendered offscreen, so that "
+                      "--dump-frame, --dump-intermediates and --batch also run without a display. "
+                      "Needs --render-width and --render-height, given in each run of a --batch, and "
+                      "implies --sim");
             program.add_argument("--enter-vr")
                 .default_value(false)
                 .implicit_value(true)
@@ -123,6 +130,14 @@ namespace pvw
                       "the current settings produce to <prefix><name>.bmp at render resolution, "
                       "name being flip_error and hole_mask (both need --error-map), forward_depth, "
                       "filled_depth, corrected_depth, warped and warped_holes");
+            program.add_argument("--batch")
+                .default_value(std::string {})
+                .help("run the lines of this text file one after another in one process, which "
+                      "loads the scene once. Each line holds further arguments for one run, which "
+                      "needs --max-frames; the arguments on the command line are common to all runs. "
+                      "The scene, its profile, the render size and the mode must be the same in "
+                      "every run. A line 'union <out.bmp> <in.bmp>...' writes the union of hole "
+                      "masks instead. Empty lines and lines starting with # are skipped");
             // Debug-mode viewpoint. The values match the Position/Yaw/Pitch readout of the Debug
             // panel.
             program.add_argument("--camera-pos")
@@ -422,7 +437,8 @@ namespace pvw
         void applySession(const argparse::ArgumentParser& program, SessionOptions& s)
         {
             s.mode     = program.get<std::string>("--mode");
-            s.forceSim = program.get<bool>("--sim");
+            s.headless = program.get<bool>("--headless");
+            s.forceSim = program.get<bool>("--sim") || s.headless;
             s.enterVr  = program.get<bool>("--enter-vr");
             if (const auto profile = program.get<std::string>("--headset-profile"); !profile.empty())
             {
@@ -450,6 +466,7 @@ namespace pvw
             s.dumpSequenceStart = program.get<uint32_t>("--dump-sequence");
             s.dumpView          = program.get<std::string>("--dump-view");
             s.dumpIntermediates = program.get<std::string>("--dump-intermediates");
+            s.batch             = program.get<std::string>("--batch");
             s.passCsv           = program.get<std::string>("--pass-csv");
             s.renderWidth       = program.get<uint32_t>("--render-width");
             s.renderHeight      = program.get<uint32_t>("--render-height");
@@ -766,6 +783,7 @@ namespace pvw
         }
 
         applySession(program, session);
+        session.arguments.assign(argv + 1, argv + argc);
         {
             const auto&       modes = ModeRegistry::instance().names();
             const char* const error =
@@ -777,6 +795,9 @@ namespace pvw
                     "--dump-view requires --dump-frame" :
                 (session.renderWidth == 0) != (session.renderHeight == 0) ?
                     "--render-width and --render-height must be given together" :
+                session.headless && session.batch.empty() && session.renderWidth == 0 ?
+                    "--headless requires --render-width and --render-height" :
+                session.headless && session.enterVr ? "--headless and --enter-vr are mutually exclusive" :
                 session.benchmarkRun && session.mode != "benchmark" ? "--benchmark-run requires --mode benchmark" :
                 session.cameraFovYDeg && (*session.cameraFovYDeg <= 0.0f || *session.cameraFovYDeg >= 180.0f) ?
                                                                       "--camera-fov must lie in (0, 180) degrees" :
