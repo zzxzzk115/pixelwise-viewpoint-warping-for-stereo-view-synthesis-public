@@ -7,7 +7,9 @@
   macOS the build selects the Metal backend; it is compiled in continuous integration but has
   not been run, and Metal has no geometry shaders.
 - [xmake](https://xmake.io) and a C++23 compiler (MSVC 2022 on Windows, GCC or Clang on Linux).
-- For VR output, an OpenXR runtime. Without one, `--sim` uses a desktop stereo rig.
+- For VR output, an OpenXR runtime on Windows or Linux: a headset runtime or a simulator such as
+  the Meta XR Simulator. Without one, `--sim` uses a desktop stereo rig. The macOS build has no
+  OpenXR support and always uses the desktop rig.
 
 Dependencies are fetched and built by xmake on first configuration.
 

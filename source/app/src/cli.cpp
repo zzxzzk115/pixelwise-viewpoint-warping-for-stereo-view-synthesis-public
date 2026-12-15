@@ -86,8 +86,9 @@ namespace pvw
             program.add_argument("--enter-vr")
                 .default_value(false)
                 .implicit_value(true)
-                .help("enter the OpenXR session at startup instead of waiting for the Enter VR button "
-                      "(falls back to the simulator rig when no session can be started)");
+                .help("--mode vr: enter the OpenXR session at startup instead of waiting for the Enter "
+                      "VR button (falls back to the simulator rig when no session can be started). "
+                      "Ignored by the other modes, which render to the window only");
             program.add_argument("--headset-profile")
                 .default_value(std::string {})
                 .help("render with a headset's per-eye resolution and asymmetric projection: "

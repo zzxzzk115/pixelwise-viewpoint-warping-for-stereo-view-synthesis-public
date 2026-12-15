@@ -120,8 +120,13 @@ namespace pvw
         if (m_PendingEnterVr)
         {
             m_PendingEnterVr = false;
-            // A failed session is not fatal; the simulator rig stays active.
-            if (!m_Vr.VrAvailable())
+            // A session needs a mode that renders through the stereo rig; another mode would leave
+            // the headset without frames. A failed session is not fatal; the simulator rig stays
+            // active.
+            if (!m_Mode->wantsStereo())
+                vrf::LogWarning("pvw: --enter-vr ignored - mode '{}' renders to the window only; use --mode vr",
+                                m_ModeName);
+            else if (!m_Vr.VrAvailable())
                 vrf::LogWarning("pvw: --enter-vr ignored - no OpenXR runtime; staying on the simulator rig");
             else if (auto ok = m_Vr.EnterVr(); !ok)
                 vrf::LogError("pvw: --enter-vr failed: {} (staying on the simulator rig)", ok.error().message);

@@ -12,9 +12,23 @@ xmake run pvw --sim --warp-method graphics
 xmake run pvw --sim --warp-method iterative
 xmake run pvw --sim --splat-kernel corner2x2
 
-# VR (OpenXR). With --sim the same mode runs on the desktop stereo rig.
-xmake run pvw --mode vr
+# VR (OpenXR): both eyes to the headset, entering VR at startup.
+xmake run pvw --mode vr --enter-vr
 ```
+
+## OpenXR and the desktop rig
+
+Without `--sim` the program loads the active OpenXR runtime at startup, a headset runtime or a
+simulator such as the Meta XR Simulator, and creates its Vulkan device through it, as
+`XR_KHR_vulkan_enable2` requires. In `--mode vr` the Enter VR button of the Controls window, or
+`--enter-vr` at startup, then starts a session and renders both eyes to the headset; Exit VR
+returns to the window. The other modes render to the window only. When no runtime is found, the
+program uses the desktop stereo rig.
+
+`--sim` skips OpenXR and always uses the desktop stereo rig, which simulates the two eyes in the
+window. Use it on a machine without a headset or simulator, and for measurements, so that an
+installed runtime is not started. The examples above pass it for that reason. The macOS build,
+which renders with Metal, has no OpenXR support and always uses the desktop rig.
 
 ## Options
 

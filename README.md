@@ -72,11 +72,15 @@ git clone https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-vi
 cd pixelwise-viewpoint-warping-for-stereo-view-synthesis-public
 xmake f -m release -y
 xmake build -y pvw
-xmake run pvw --sim
+xmake run pvw          # with an OpenXR runtime: a headset or a simulator
+xmake run pvw --sim    # without one
 ```
 
 This needs [xmake](https://xmake.io), a C++23 compiler and a Vulkan-capable GPU. The first run
-downloads the default scene (about 2.6 GB). `scripts/reproduce_quality_table.ps1` (or `.sh`)
+downloads the default scene (about 2.6 GB). Without `--sim` the program loads the active OpenXR
+runtime and creates its Vulkan device through it, so that `--mode vr` renders to a headset or to
+a simulator such as the Meta XR Simulator; `--sim` skips OpenXR and simulates the two eyes on the
+desktop, for a machine with neither (see [docs/CLI.md](docs/CLI.md#openxr-and-the-desktop-rig)). `scripts/reproduce_quality_table.ps1` (or `.sh`)
 then reproduces the method comparison of the paper.
 
 ## Documentation

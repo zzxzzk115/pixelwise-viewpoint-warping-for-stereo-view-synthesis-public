@@ -80,9 +80,14 @@ twice the near-plane distance, is therefore treated as valid and stays black. Th
 is a 16-bit floating-point texture, so guide depths are quantized to about 5e-4; beyond roughly
 2 m this is coarser than the depth tolerance of the first pull-push level.
 
-Virtual reality. While a scene is loading the application submits no frames to an active
-OpenXR session, so changing the scene inside a session stalls the headset until the scene is
-ready. The OpenXR path has not been tested for this release.
+Virtual reality. While a scene is loading the application submits no frames to an active OpenXR
+session, so changing the scene inside a session stalls the headset until the scene is ready. The
+OpenXR path has been tested with a headset, and on Windows with the Meta XR Simulator 83 in
+--mode vr with lateral and center warping, the three baselines and direct rendering, in both
+scenes. One of 48 runs with the simulator, Bistro with center warping, stopped with a heap
+corruption a few frames into the session; the same configuration did not fail again in 16
+further runs, nor in 10 runs on the desktop rig, and the cause is not known. The macOS build has
+no OpenXR support.
 
 Closing the window while the textures are being compressed on the first run takes effect only
 when the current model is finished.
