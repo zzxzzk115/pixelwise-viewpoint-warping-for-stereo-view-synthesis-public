@@ -2,12 +2,16 @@
 //
 // Fixed-point inversion of the forward mapping after Bowles et al., "Iterative image warping",
 // Computer Graphics Forum 31(2), 2012, with the bounded search of Lee, Kim, Eisemann,
-// "Iterative depth warping", ACM Transactions on Graphics 37(5), 2018. This variant uses one
-// source depth layer and axis-aligned search bounds.
+// "Iterative depth warping", ACM Transactions on Graphics 37(5), 2018. Neither publication comes
+// with source code; motionBound, the bound tightening and the search follow the pseudocode of
+// Lee et al. (their Figs. 5 and 4). This variant uses one source depth layer and axis-aligned
+// search bounds, and it differs from that pseudocode in one point: a pixel at depth 1 is the sky
+// here, which is part of the image, so it is searched as a surface on the far plane instead of
+// ending the search.
 //
 // For a target pixel p the source position q with q + motion(q) = p is searched from several
-// seeds inside the motion bound. The nearest converged depth is written as a valid payload, sky
-// (depth 1) included; pixels without a converged search stay holes (0xFFFFFFFF). The payload has the layout of the
+// seeds inside the motion bound. The nearest converged depth is written as a valid payload;
+// pixels without a converged search stay holes (0xFFFFFFFF). The payload has the layout of the
 // forward pass, so scanline depth filling and the backward pass follow unchanged. Motion and
 // depth are point-sampled. Positions and motion are in source-pixel units.
 import vsh;
@@ -59,17 +63,16 @@ void computeMain(uint3 tid : SV_DispatchThreadID)
     const uint index = pixel.y * pc.targetSize.x + pixel.x;
     s_Payload[index] = 0xFFFFFFFFu;
     const float2 p = (float2(pixel) + 0.5) * float2(pc.sourceSize) / float2(pc.targetSize);
-    // Start from the bound of the whole image (the 1x1 level) and refine it three times: the
-    // sources that can reach p lie in p - bound, and the motion bound of that rectangle is
-    // intersected with the current one.
+    // Start from the bound of the whole image (the 1x1 level) and tighten it three times: the
+    // sources that can reach p lie in p - bound, and the motion bound of that rectangle replaces
+    // the current one. A rectangle without valid motion keeps the bound before it.
     float4 bound = s_Bounds[pc.lastOffset];
     if (!validBounds(bound)) return;
     for (uint step = 0; step < 3; ++step)
     {
         const float4 tighter = motionBound(float4(p - bound.zw, p - bound.xy));
         if (!validBounds(tighter)) break;
-        bound = float4(max(bound.xy, tighter.xy), min(bound.zw, tighter.zw));
-        if (!validBounds(bound)) return;
+        bound = tighter;
     }
     const float2 range = bound.zw - bound.xy;
     // Stratified seeds over the bound: an nx x ny grid with one jittered seed per stratum. A
@@ -107,5 +110,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID)
         }
     }
     if (converged)
-        s_Payload[index] = uint(round(saturate(bestDepth) * float(0x7FFFFFFFu)));
+        // float(0x7FFFFFFF) rounds up to 2^31, so depth 1 needs the clamp to stay clear of the hole bit.
+        s_Payload[index] = min(uint(round(saturate(bestDepth) * float(0x7FFFFFFFu))), 0x7FFFFFFFu);
 }

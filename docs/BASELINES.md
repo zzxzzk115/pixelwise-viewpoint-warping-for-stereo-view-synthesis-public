@@ -15,9 +15,15 @@ the cited authors.
   selects a coarser regular grid.
 - 2x2 depth splatting writes each source depth to a fixed 2x2 footprint and is otherwise the
   forward pass of our method.
-- Iterative depth warping uses the fixed-point inversion of [4] with the bounded search of [5],
-  32 seeds and at most eight updates per seed. It uses one source depth layer and axis-aligned
-  search bounds; the hidden layers and the rotated bounds of [5] are omitted.
+- Iterative depth warping uses the fixed-point inversion of [4] with the bounded search of [5].
+  Neither publication comes with source code; the min-max motion pyramid, the bound tightening
+  (three steps) and the search follow the pseudocode of [5] (its Figs. 4 and 5), with 32
+  stratified seeds and at most eight updates per seed, a search counting as converged when its
+  update is shorter than half a target pixel. [5] reports that 32 seeds saturate the quality of
+  a single layer and that two to three updates suffice. Differences from [5]: one source depth
+  layer and axis-aligned search bounds, without the hidden layers and the oriented bounds;
+  motion and depth are point-sampled; and a pixel at depth 1, which ends a search in [5], is the
+  sky here and is searched as a surface on the far plane, because the sky is part of the image.
 
 All methods read the same source color and depth, and all use the same depth-aware pull-push
 inpainting, after Gortler et al. [8] and dos Anjos et al. [9]. Splatting and iterative warping

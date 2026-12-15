@@ -36,15 +36,16 @@ public float4 unionBounds(float4 a, float4 b)
 
 // Motion of a source pixel under the forward projection F, as (target - source).xy in
 // source-pixel units, and its target depth in z. The target position is expressed in the
-// source's pixel grid, also when the two resolutions differ. Sky and points with w <= 1e-8
-// return depth 1, which callers treat as no motion.
+// source's pixel grid, also when the two resolutions differ. The sky is warped as a surface on
+// the far plane and keeps depth 1. A point with w <= 1e-8 has no target position and returns
+// depth 2, which callers reject.
 public float3 projectedMotion(float4x4 F, int2 pixel, float depth, int2 size)
 {
     const float2 uv = (float2(pixel) + 0.5) / float2(size);
-    float4 p = mul(F, float4(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y, depth, 1.0));
-    if (p.w <= 1e-8 || depth >= 1.0)
-        return float3(0, 0, 1);
+    float4 p = mul(F, float4(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y, min(depth, 1.0), 1.0));
+    if (p.w <= 1e-8)
+        return float3(0, 0, 2);
     p /= p.w;
     const float2 targetUV = float2(0.5 * (p.x + 1.0), 0.5 * (1.0 - p.y));
-    return float3((targetUV - uv) * float2(size), p.z);
+    return float3((targetUV - uv) * float2(size), depth >= 1.0 ? 1.0 : p.z);
 }

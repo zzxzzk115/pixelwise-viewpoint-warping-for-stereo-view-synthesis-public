@@ -34,6 +34,19 @@ neither step depends on how the warped depth was obtained. 2x2 depth splatting a
 depth warping now use both, which raises them by 3.87 dB and 0.23 dB at the viewpoint of the
 quality table.
 
+Single-layer iterative depth warping clamps the depth it stores. Before, a pixel at the far plane
+was stored as a hole, so the sky was inpainted instead of warped. Views without visible sky, such
+as that of the quality table, are unaffected.
+
+Single-layer iterative depth warping searches the sky. Our implementation gave sky pixels no
+motion, which is wrong when the source view is widened: next to geometry the search for a sky
+pixel failed, and the hole was inpainted with the color of the geometry. The sky is now a
+surface on the far plane with the motion of its projection, like any other pixel. At the
+`bistro-balcony` viewpoint this raises the baseline from 21.16 dB to 31.53 dB; views without
+visible sky are unaffected. The bound tightening now also follows the pseudocode of Lee et al.
+literally (each step replaces the bound instead of intersecting it with the previous one), which
+did not change any score we measured.
+
 The two changes that affect the scores of the method comparison are described with its
 [expected output](MEASUREMENTS.md#expected-output).
 
