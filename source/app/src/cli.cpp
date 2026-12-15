@@ -1,4 +1,4 @@
-﻿#include "cli.hpp"
+#include "cli.hpp"
 #include "headset_profiles.hpp"
 
 #include <algorithm>
@@ -242,6 +242,10 @@ namespace pvw
                       "as a fraction of (offset / 2) * tan(theta_h), "
                       "with theta_h the horizontal half-angle "
                       "(default 0.5; 0 keeps the camera between the eyes)");
+            program.add_argument("--center-eye")
+                .default_value(std::string {"right"})
+                .help("center warping, debug mode: the synthesized eye that the metrics, the error map "
+                      "and the intermediate views follow: left | right");
             program.add_argument("--headset-jitter")
                 .default_value(false)
                 .implicit_value(true)
@@ -689,7 +693,16 @@ namespace pvw
             if (!parseEnum(program, "--debug-view", kDebugViews, r.debug.intermediateView))
                 return false;
             r.debug.errorMapView = program.get<bool>("--error-map");
-            r.debug.liveMetrics  = program.get<bool>("--live-metrics") ||
+            {
+                const auto eye = program.get<std::string>("--center-eye");
+                if (eye != "left" && eye != "right")
+                {
+                    std::fprintf(stderr, "[pvw] --center-eye must be left or right\n");
+                    return false;
+                }
+                r.debug.centerLeftEye = eye == "left";
+            }
+            r.debug.liveMetrics = program.get<bool>("--live-metrics") ||
                                   !program.get<std::string>("--flicker-csv").empty() || r.debug.errorMapView;
             // The command-line flag also enables logging of each measurement.
             r.debug.liveMetricsLog      = r.debug.liveMetrics;

@@ -364,6 +364,9 @@ namespace pvw
             // With liveMetrics: write the per-pixel FLIP error (magma color map, not restricted
             // to holes) to an "Error map" viewport panel, refreshed with each measurement.
             bool errorMapView {false};
+            // Center warping: the metrics and the intermediate views follow the left eye instead
+            // of the right.
+            bool centerLeftEye {false};
         } debug;
     };
 

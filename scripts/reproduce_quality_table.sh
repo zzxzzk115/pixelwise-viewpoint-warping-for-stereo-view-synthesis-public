@@ -35,6 +35,17 @@
 # scripts/fetch_assets.sh --bistro installs. --bistro-scene and --env-map give their locations
 # when they are elsewhere.
 #
+# --center adds center warping (Sec. V-B) for each viewpoint, in a center/ directory next to its
+# other files: both eyes are synthesized from one view rendered at the head center, with the
+# default alpha = 1.05 and z-offset 0.5 and without source widening, and each is compared with
+# the same eye rendered directly. The camera of the viewpoint is the head center there, so the
+# two eyes are not those of the lateral run.
+#   center/center_view.bmp                 the center view, resampled to the eye resolution
+#   center/ground_truth_<eye>.bmp          left and right eye rendered directly
+#   center/<method>_<eye>.bmp              the synthesized eyes
+#   center/intermediate/<method>_<eye>_*   the intermediate images of each
+#   center/quality_table.json              scores per method and eye, and the settings
+#
 # Build first with scripts/build.sh and download the scenes with scripts/fetch_assets.sh.
 # Requires python3 for the PSNR computation. This is the counterpart of
 # reproduce_quality_table.ps1 and writes the same values.
@@ -43,11 +54,13 @@ set -euo pipefail
 viewpoints=""
 bistro_scene=""
 env_map=""
+center=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --viewpoints) viewpoints="$2"; shift 2 ;;
         --bistro-scene) bistro_scene="$2"; shift 2 ;;
         --env-map) env_map="$2"; shift 2 ;;
+        --center) center=true; shift ;;
         *) echo "unknown argument '$1'" >&2; exit 1 ;;
     esac
 done
@@ -169,11 +182,25 @@ warp=(--warp-mode left-to-right --wider-reference "$widening")
 measure=(--live-metrics-interval 5 --error-map)
 pattern='quality: frame FLIP \([^ ]*\) SSIM \([^ ]*\) PSNR [^ ]* RMSE [^ ]* | hole FLIP \([^ ]*\) SSIM \([^ ]*\) PSNR \([^ ]*\) RMSE [^ ]* | holes \([0-9]*\) px'
 
-# settings_json <row> <indent>: the settings object of a viewpoint.
+center_alpha=1.05
+center_z_offset=0.5
+
+# settings_json <row> <indent> [<center view width> <center view height>]: the settings object of
+# a viewpoint, of its center warping when the size of the center view is given.
 settings_json() {
     local id label scene profile width height fov lights sky pos yaw pitch
     IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
     local in="$2"
+    local mode='left-to-right' widen="$widening" extra=''
+    if [ $# -ge 4 ]; then
+        mode='center'
+        widen=0
+        extra=",
+$in  \"center_alpha\": $center_alpha,
+$in  \"center_z_offset\": $center_z_offset,
+$in  \"center_view_width\": $3,
+$in  \"center_view_height\": $4"
+    fi
     cat <<JSON
 {
 $in  "scene": "$profile",
@@ -181,33 +208,31 @@ $in  "width": $width,
 $in  "height": $height,
 $in  "fov_y_deg": $fov,
 $in  "eye_separation_m": $eye_separation,
-$in  "source_widening": $widening,
-$in  "warp": "left-to-right",
+$in  "source_widening": $widen,
+$in  "warp": "$mode",
 $in  "camera_pos": [${pos// /, }],
 $in  "yaw": $yaw,
 $in  "pitch": $pitch,
 $in  "fov": $fov,
 $in  "area_light_profile": "$lights",
-$in  "sky": $sky
+$in  "sky": $sky$extra
 $in}
 JSON
 }
 
-# run_viewpoint <row> <directory>: renders the target eye directly and with the four methods, and
-# writes the images, the table and the JSON file of one viewpoint.
-run_viewpoint() {
+# view_args <row> <position>: sets `common` to the arguments that select the scene, the camera and
+# the image size of a viewpoint. A position, or any viewpoint but the first, passes the pose
+# explicitly.
+view_args() {
     local id label scene profile width height fov lights sky pos yaw pitch
     IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
-    local out_dir="$2"
-    mkdir -p "$out_dir/intermediate"
-
-    local common=(--mode debug --sim --no-vsync
-                  --scene-profile "$profile" --area-light-profile "$lights"
-                  --render-width "$width" --render-height "$height" --camera-fov "$fov"
-                  --warp-offset "$eye_separation" --no-ssr --max-frames 32)
-    if [ "$id" != sculpture-a ]; then
+    common=(--mode debug --sim --no-vsync
+            --scene-profile "$profile" --area-light-profile "$lights"
+            --render-width "$width" --render-height "$height" --camera-fov "$fov"
+            --warp-offset "$eye_separation" --no-ssr --max-frames 32)
+    if [ -n "$2" ] || [ "$id" != sculpture-a ]; then
         # shellcheck disable=SC2206  # the position is split into its three numbers on purpose
-        common+=(--camera-pos $pos --camera-yaw "$yaw" --camera-pitch "$pitch")
+        common+=(--camera-pos ${2:-$pos} --camera-yaw "$yaw" --camera-pitch "$pitch")
     fi
     if [ "$scene" = bistro ]; then
         local model="${bistro_scene:-$root/assets/models/BistroOfficial/BistroExterior.fbx}"
@@ -217,6 +242,18 @@ run_viewpoint() {
         if [ -n "$bistro_scene" ]; then common+=(--scene "$model"); fi
         common+=(--sky --env-map "$map")
     fi
+}
+
+# run_viewpoint <row> <directory>: renders the target eye directly and with the four methods, and
+# writes the images, the table and the JSON file of one viewpoint.
+run_viewpoint() {
+    local id label scene profile width height fov lights sky pos yaw pitch
+    IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
+    local out_dir="$2"
+    local common
+    mkdir -p "$out_dir/intermediate"
+
+    view_args "$1" ""
 
     local truth="$out_dir/ground_truth.bmp"
     run_pvw "$id: ground truth (right eye rendered directly)" "$truth" Right "${common[@]}" --warp-mode none
@@ -268,8 +305,89 @@ run_viewpoint() {
     echo "wrote $json"
 }
 
+# run_center <row> <directory>: center warping of one viewpoint, written to <directory>/center.
+run_center() {
+    local id label scene profile width height fov lights sky pos yaw pitch
+    IFS='|' read -r id label scene profile width height fov lights sky pos yaw pitch <<<"$1"
+    local dir="$2/center"
+    local common
+    mkdir -p "$dir/intermediate"
+
+    # Without warping the camera is the left eye and the right eye is one eye separation to its
+    # right. Moving it half a separation to the left of the head center gives the two eyes of
+    # center warping. The camera's right vector is (-sin yaw, 0, cos yaw).
+    local left_eye
+    left_eye="$("$python" -c 'import math, sys
+x, y, z, yaw, half = (float(v) for v in sys.argv[1:])
+yaw = math.radians(yaw)
+print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half))' $pos "$yaw" "$("$python" -c "print($eye_separation / 2)")")"
+    view_args "$1" "$left_eye"
+    run_pvw "$id, center: left eye rendered directly" "$dir/ground_truth_left.bmp" Left "${common[@]}" --warp-mode none
+    run_pvw "$id, center: right eye rendered directly" "$dir/ground_truth_right.bmp" Right "${common[@]}" --warp-mode none
+
+    # The pose is passed explicitly for every run, also for the spawn viewpoint, so that the
+    # directly rendered eyes and the center view share it exactly.
+    view_args "$1" "$pos"
+    local center_warp=(--warp-mode center --center-alpha "$center_alpha" --center-z-offset "$center_z_offset")
+    # shellcheck disable=SC2086  # the method arguments are split on purpose
+    run_pvw "$id, center: center view" "$dir/center_view.bmp" 'Center reference' "${common[@]}" "${center_warp[@]}" ${methods[3]}
+    local size
+    size="$(sed -n 's/.*center view \([0-9]*\) x \([0-9]*\).*/\1 \2/p' "$log" | tail -n 1)"
+    [ -n "$size" ] || { echo "no center view size in the log" >&2; exit 1; }
+
+    local json="$dir/quality_table.json"
+    {
+        printf '{\n  "settings": '
+        # shellcheck disable=SC2086  # width and height are two arguments
+        settings_json "$1" '  ' $size
+        printf '  ,\n  "center_view": "center_view.bmp",\n'
+        printf '  "ground_truth": {"left": "ground_truth_left.bmp", "right": "ground_truth_right.bmp"},\n  "methods": [\n'
+    } >"$json"
+    local i key eye panel image line values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
+    echo 'Method, eye: PSNR_dB, Hole_px'
+    for i in "${!names[@]}"; do
+        key="${keys[$i]}"
+        [ "$i" -eq 0 ] || echo ',' >>"$json"
+        printf '    {"key": "%s", "name": "%s", "eyes": {' "$key" "${names[$i]}" >>"$json"
+        for eye in left right; do
+            panel=Right
+            [ "$eye" = right ] || panel=Left
+            image="$dir/${key}_$eye.bmp"
+            rm -f "$dir/intermediate/${key}_${eye}_"*.bmp
+            # shellcheck disable=SC2086  # the method arguments are split on purpose
+            run_pvw "$id, center: ${names[$i]}, $eye eye" "$image" "$panel" "${common[@]}" "${center_warp[@]}" \
+                    "${measure[@]}" ${methods[$i]} --center-eye "$eye" --dump-intermediates "$dir/intermediate/${key}_${eye}_"
+            line="$(grep 'quality: frame FLIP' "$log" | tail -n 1 || true)"
+            values="$(printf '%s\n' "$line" | sed -n "s/.*$pattern.*/\1 \2 \3 \4 \5 \6/p")"
+            [ -n "$values" ] || { echo "no quality line in the log of '${names[$i]}', $eye eye" >&2; exit 1; }
+            read -r flip ssim hole_flip hole_ssim hole_psnr holes <<<"$values"
+            score="$(psnr "$image" "$dir/ground_truth_$eye.bmp")"
+            echo "${names[$i]}, $eye: $score, $holes"
+
+            images="\"result\": \"${key}_$eye.bmp\""
+            count=0
+            for v in "${views[@]}"; do
+                file="intermediate/${key}_${eye}_$v.bmp"
+                [ -f "$dir/$file" ] || continue
+                images="$images, \"$v\": \"$file\""
+                count=$((count + 1))
+            done
+            [ "$count" -ge 3 ] || { echo "pvw did not save the intermediate images of '${names[$i]}', $eye eye" >&2; exit 1; }
+
+            [ "$eye" = left ] || printf ', ' >>"$json"
+            printf '"%s": {"psnr_db": %s, "ssim": %s, "flip": %s, "hole_px": %s, "hole_psnr_db": %s, "hole_ssim": %s, "hole_flip": %s, "images": {%s}}' \
+                   "$eye" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$images" >>"$json"
+        done
+        printf '}}' >>"$json"
+    done
+    printf '\n  ]\n}\n' >>"$json"
+    rm -f "$log"
+    echo "wrote $json"
+}
+
 if [ -z "$viewpoints" ]; then
     run_viewpoint "${table[0]}" "$results_dir"
+    if "$center"; then run_center "${table[0]}" "$results_dir"; fi
     exit 0
 fi
 
@@ -285,7 +403,10 @@ done
 for row in "${table[@]}"; do
     id="${row%%|*}"
     case ",$viewpoints," in
-        *",all,"* | *",$id,"*) run_viewpoint "$row" "$results_dir/$id" ;;
+        *",all,"* | *",$id,"*)
+            run_viewpoint "$row" "$results_dir/$id"
+            if "$center"; then run_center "$row" "$results_dir/$id"; fi
+            ;;
     esac
 done
 
@@ -301,6 +422,8 @@ for row in "${table[@]}"; do
     {
         printf '  {\n    "id": "%s",\n    "label": "%s",\n    "scene": "%s",\n    "dir": "%s",\n    "settings": ' "$id" "$label" "$scene" "$id"
         settings_json "$row" '    '
+        # The center warping results of a viewpoint, when it has been rendered with --center.
+        [ ! -f "$results_dir/$id/center/quality_table.json" ] || printf '    ,\n    "center": "%s/center"\n' "$id"
         printf '  }\n'
     } >>"$index"
 done

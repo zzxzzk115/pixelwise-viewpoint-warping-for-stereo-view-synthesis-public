@@ -96,7 +96,8 @@ namespace pvw
         void               discardTimeWarpHistory();
 
         // Center warping: synthesizes both eyes from one source view, each with its own warp.
-        // `debug` receives the right eye's intermediates.
+        // `debug` receives the intermediates of the right eye, or of the left with
+        // RenderSettings::debug.centerLeftEye.
         [[nodiscard]] EyePair warpInpaintEyes(FrameGraph&           fg,
                                               FrameGraphBlackboard& blackboard,
                                               const View&           reference,

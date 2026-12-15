@@ -189,6 +189,12 @@ of the supplementary video. Each gets the same files in `results/<id>/`, and
 `results/viewpoints.json` lists them with their camera settings. The Bistro viewpoints need
 `fetch_assets -Bistro`.
 
+`-Center` (`--center`) adds center warping for each viewpoint, in a `center/` directory next to
+its other files: both eyes synthesized from one view at the head center (alpha = 1.05, z-offset
+0.5, no source widening), each compared with the same eye rendered directly. Its
+`quality_table.json` holds the scores per method and eye. `--center-eye left` makes the metrics
+and the intermediate views of the application follow the left eye instead of the right.
+
 Expected output of the script without arguments on an NVIDIA RTX 4080 SUPER:
 
 | Method | PSNR (dB) | FLIP | Paper PSNR (dB) | Paper FLIP |

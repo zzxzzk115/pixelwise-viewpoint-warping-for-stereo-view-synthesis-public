@@ -408,8 +408,8 @@ namespace pvw
                     centerColor      = center.displayColor;
                     m_CenterCrop     = wider.displayCrop;
                     m_ShowCenter     = true;
-                    metricTargetView = rightView;
-                    metricSynth      = pair.right;
+                    metricTargetView = rs.debug.centerLeftEye ? leftView : rightView;
+                    metricSynth      = rs.debug.centerLeftEye ? pair.left : pair.right;
                 }
                 else
                 {
@@ -443,6 +443,12 @@ namespace pvw
                         std::max(static_cast<uint32_t>(std::ceil(centerHeight)), 1u),
                     };
 
+                    if (centerExtent.width != m_LoggedCenterExtent.width ||
+                        centerExtent.height != m_LoggedCenterExtent.height)
+                    {
+                        vrf::LogInfo("pvw: center view {} x {}", centerExtent.width, centerExtent.height);
+                        m_LoggedCenterExtent = centerExtent;
+                    }
                     const auto center =
                         m_Core.renderReference(fg, blackboard, centerCamera, centerExtent, rs, context.graphSerial);
                     const glm::mat4 leftView =
@@ -465,8 +471,8 @@ namespace pvw
                     centerColor      = center.displayColor;
                     m_CenterCrop     = {0.0f, 0.0f, 1.0f, 1.0f};
                     m_ShowCenter     = true;
-                    metricTargetView = rightView;
-                    metricSynth      = pair.right;
+                    metricTargetView = rs.debug.centerLeftEye ? leftView : rightView;
+                    metricSynth      = rs.debug.centerLeftEye ? pair.left : pair.right;
                 }
             }
             else
@@ -806,6 +812,7 @@ namespace pvw
         std::string   m_SceneProfile {"intel-sponza-tree"};
         std::string   m_AreaLightProfile {"vr"};
         vrf::Extent2D m_LastExtent {0, 0};
+        vrf::Extent2D m_LoggedCenterExtent {0, 0}; // center view size, logged when it changes
         std::string   m_ProjectionFlag;
         bool          m_ShowPoseOverlay {true};
         int           m_CopyToastFrames {0};

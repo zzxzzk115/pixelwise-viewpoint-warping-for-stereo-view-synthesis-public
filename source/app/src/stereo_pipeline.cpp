@@ -263,7 +263,9 @@ namespace pvw
             *debug = {};
 
         // Center warping: two independent warps from the same source view. The debug outputs
-        // follow the right eye.
+        // follow one eye.
+        WarpDebug* const  leftDebug    = settings.debug.centerLeftEye ? debug : nullptr;
+        WarpDebug* const  rightDebug   = settings.debug.centerLeftEye ? nullptr : debug;
         auto&             warpStrategy = selectWarp(settings);
         const WarpContext leftCtx {.fg               = fg,
                                    .blackboard       = blackboard,
@@ -273,7 +275,7 @@ namespace pvw
                                    .targetView       = leftView,
                                    .targetProjection = leftProjection,
                                    .extent           = extent,
-                                   .debug            = nullptr};
+                                   .debug            = leftDebug};
         const WarpContext rightCtx {.fg               = fg,
                                     .blackboard       = blackboard,
                                     .reference        = reference,
@@ -282,13 +284,13 @@ namespace pvw
                                     .targetView       = rightView,
                                     .targetProjection = rightProjection,
                                     .extent           = extent,
-                                    .debug            = debug};
+                                    .debug            = rightDebug};
         const auto        warpLeft  = warpStrategy.addPasses(leftCtx);
         const auto        warpRight = warpStrategy.addPasses(rightCtx);
         return {.left = inpaintAndPresent(
-                    fg, warpLeft.warped, warpRight.computeWarping, reference, extent, settings, nullptr),
+                    fg, warpLeft.warped, warpRight.computeWarping, reference, extent, settings, leftDebug),
                 .right = inpaintAndPresent(
-                    fg, warpRight.warped, warpRight.computeWarping, reference, extent, settings, debug)};
+                    fg, warpRight.warped, warpRight.computeWarping, reference, extent, settings, rightDebug)};
     }
 
     IWarp& StereoPipeline::selectWarp(const RenderSettings& settings) const { return warpFor(settings.warp.method); }

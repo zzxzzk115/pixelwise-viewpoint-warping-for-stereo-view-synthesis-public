@@ -35,8 +35,20 @@
 # The Bistro viewpoints need the Bistro scene and its environment map, which
 # scripts/fetch_assets.ps1 -Bistro installs. -BistroScene and -EnvMap give their locations when
 # they are elsewhere.
+#
+# -Center adds center warping (Sec. V-B) for each viewpoint, in a center/ directory next to its
+# other files: both eyes are synthesized from one view rendered at the head center, with the
+# default alpha = 1.05 and z-offset 0.5 and without source widening, and each is compared with
+# the same eye rendered directly. The camera of the viewpoint is the head center there, so the
+# two eyes are not those of the lateral run.
+#   center/center_view.bmp                 the center view, resampled to the eye resolution
+#   center/ground_truth_<eye>.bmp          left and right eye rendered directly
+#   center/<method>_<eye>.bmp              the synthesized eyes
+#   center/intermediate/<method>_<eye>_*   the intermediate images of each
+#   center/quality_table.json              scores per method and eye, and the settings
 param(
     [string[]] $Viewpoints = @(),
+    [switch]   $Center,
     [string]   $BistroScene = '',
     [string]   $EnvMap = ''
 )
@@ -119,14 +131,14 @@ $widening      = 0.35
 function Format-Number([double] $Value) { $Value.ToString([cultureinfo]::InvariantCulture) }
 
 # Arguments that select the scene, the camera and the image size of a viewpoint.
-function Get-ViewArguments($View) {
+function Get-ViewArguments($View, $Position = $null) {
     $a = @('--mode', 'debug', '--sim', '--no-vsync',
            '--scene-profile', $View.Profile, '--area-light-profile', $View.Lights,
            '--render-width', "$($View.Width)", '--render-height', "$($View.Height)",
            '--camera-fov', (Format-Number $View.Fov),
            '--warp-offset', (Format-Number $eyeSeparation), '--no-ssr', '--max-frames', '32')
-    if (-not $View.Spawn) {
-        $a += @('--camera-pos') + ($View.Pos | ForEach-Object { Format-Number $_ })
+    if ($Position -or -not $View.Spawn) {
+        $a += @('--camera-pos') + ($(if ($Position) { $Position } else { $View.Pos }) | ForEach-Object { Format-Number $_ })
         $a += @('--camera-yaw', (Format-Number $View.Yaw), '--camera-pitch', (Format-Number $View.Pitch))
     }
     if ($View.Scene -eq 'bistro') {
@@ -257,9 +269,97 @@ function Invoke-Viewpoint($View, [string] $outDir) {
     Write-Host "wrote $json"
 }
 
+$centerAlpha   = 1.05
+$centerZOffset = 0.5
+
+# Center warping of one viewpoint, written to $outDir\center. Returns the path of its JSON file
+# relative to $outDir.
+function Invoke-CenterViewpoint($View, [string] $outDir) {
+    $dir    = Join-Path $outDir 'center'
+    $midDir = Join-Path $dir 'intermediate'
+    New-Item -ItemType Directory -Force $midDir | Out-Null
+
+    # The pose is passed explicitly for every run, also for the spawn viewpoint, so that the
+    # directly rendered eyes and the center view share it exactly.
+    $common = Get-ViewArguments $View $View.Pos
+    $warp   = @('--warp-mode', 'center', '--center-alpha', (Format-Number $centerAlpha),
+                '--center-z-offset', (Format-Number $centerZOffset))
+
+    # Without warping the camera is the left eye and the right eye is one eye separation to its
+    # right. Moving it half a separation to the left of the head center gives the two eyes of
+    # center warping. The camera's right vector is (-sin yaw, 0, cos yaw).
+    $yaw     = $View.Yaw * [Math]::PI / 180.0
+    $half    = $eyeSeparation / 2.0
+    $leftEye = @([Math]::Round($View.Pos[0] + [Math]::Sin($yaw) * $half, 6), $View.Pos[1],
+                 [Math]::Round($View.Pos[2] - [Math]::Cos($yaw) * $half, 6))
+    $direct  = (Get-ViewArguments $View $leftEye) + @('--warp-mode', 'none')
+    $truth   = @{ left = Join-Path $dir 'ground_truth_left.bmp'; right = Join-Path $dir 'ground_truth_right.bmp' }
+    Invoke-Pvw $direct "$($View.Id), center: left eye rendered directly" $truth.left 'Left' | Out-Null
+    Invoke-Pvw $direct "$($View.Id), center: right eye rendered directly" $truth.right 'Right' | Out-Null
+
+    $log = Invoke-Pvw ($common + $warp + $methods[3].Args) "$($View.Id), center: center view" (Join-Path $dir 'center_view.bmp') 'Center reference'
+    $size = $log | Select-String 'center view (\d+) x (\d+)' | Select-Object -Last 1
+    if (-not $size) { throw 'no center view size in the log' }
+
+    $entries = @()
+    foreach ($m in $methods) {
+        $eyes = [ordered]@{}
+        foreach ($eye in 'left', 'right') {
+            $image = Join-Path $dir "$($m.Key)_$eye.bmp"
+            Remove-Item (Join-Path $midDir "$($m.Key)_${eye}_*.bmp") -ErrorAction SilentlyContinue
+            $panel = if ($eye -eq 'left') { 'Left' } else { 'Right' }
+            $log = Invoke-Pvw ($common + $warp + $measure + $m.Args +
+                               @('--center-eye', $eye, '--dump-intermediates', (Join-Path $midDir "$($m.Key)_${eye}_"))) `
+                              "$($View.Id), center: $($m.Name), $eye eye" $image $panel
+            $line = $log | Select-String $pattern | Select-Object -Last 1
+            if (-not $line) { throw "no quality line in the log of '$($m.Name)', $eye eye" }
+            $g = $line.Matches[0].Groups
+            $files = [ordered]@{ result = "$($m.Key)_$eye.bmp" }
+            foreach ($v in $views) {
+                $file = "intermediate/$($m.Key)_${eye}_$v.bmp"
+                if (Test-Path (Join-Path $dir $file)) { $files[$v] = $file }
+            }
+            if ($files.Count -lt 4) { throw "pvw did not save the intermediate images of '$($m.Name)', $eye eye" }
+            $eyes[$eye] = [ordered]@{
+                psnr_db      = [Math]::Round([ImageCompare]::Psnr($image, $truth[$eye]), 3)
+                ssim         = [double]$g[2].Value
+                flip         = [double]$g[1].Value
+                hole_px      = [int]$g[6].Value
+                hole_psnr_db = [double]$g[5].Value
+                hole_ssim    = [double]$g[4].Value
+                hole_flip    = [double]$g[3].Value
+                images       = $files
+            }
+        }
+        $entries += [ordered]@{ key = $m.Key; name = $m.Name; eyes = $eyes }
+    }
+    $entries | ForEach-Object {
+        [pscustomobject]@{ Method = $_.name; Left_PSNR_dB = $_.eyes.left.psnr_db; Right_PSNR_dB = $_.eyes.right.psnr_db
+                           Left_hole_px = $_.eyes.left.hole_px; Right_hole_px = $_.eyes.right.hole_px }
+    } | Format-Table -AutoSize | Out-Host
+
+    $settings = Get-Settings $View
+    $settings.warp               = 'center'
+    $settings.source_widening    = 0
+    $settings.center_alpha       = $centerAlpha
+    $settings.center_z_offset    = $centerZOffset
+    $settings.center_view_width  = [int]$size.Matches[0].Groups[1].Value
+    $settings.center_view_height = [int]$size.Matches[0].Groups[2].Value
+    $document = [ordered]@{
+        settings     = $settings
+        center_view  = 'center_view.bmp'
+        ground_truth = [ordered]@{ left = 'ground_truth_left.bmp'; right = 'ground_truth_right.bmp' }
+        methods      = $entries
+    }
+    $json = Join-Path $dir 'quality_table.json'
+    [IO.File]::WriteAllText($json, ($document | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
+    Write-Host "wrote $json"
+}
+
 $requested = @($Viewpoints | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($requested.Count -eq 0) {
     Invoke-Viewpoint $table[0] $resultsDir
+    if ($Center) { Invoke-CenterViewpoint $table[0] $resultsDir }
     return
 }
 
@@ -272,10 +372,16 @@ $selected = if ($requested -contains 'all') { $table } else {
 }
 
 # viewpoints.json lists every viewpoint that has been rendered, including those of earlier runs.
-foreach ($view in $selected) { Invoke-Viewpoint $view (Join-Path $resultsDir $view.Id) }
+foreach ($view in $selected) {
+    Invoke-Viewpoint $view (Join-Path $resultsDir $view.Id)
+    if ($Center) { Invoke-CenterViewpoint $view (Join-Path $resultsDir $view.Id) }
+}
 $index = @(foreach ($view in $table) {
     if (Test-Path (Join-Path $resultsDir "$($view.Id)\quality_table.json")) {
-        [ordered]@{ id = $view.Id; label = $view.Label; scene = $view.Scene; dir = $view.Id; settings = Get-Settings $view }
+        $entry = [ordered]@{ id = $view.Id; label = $view.Label; scene = $view.Scene; dir = $view.Id; settings = Get-Settings $view }
+        # The center warping results of a viewpoint, when it has been rendered with -Center.
+        if (Test-Path (Join-Path $resultsDir "$($view.Id)\center\quality_table.json")) { $entry.center = "$($view.Id)/center" }
+        $entry
     }
 })
 $indexFile = Join-Path $resultsDir 'viewpoints.json'
