@@ -19,6 +19,15 @@ maximum finds the last valid pixel before each hole). The output is identical bi
 NVIDIA RTX 4080 SUPER the pass takes 0.03 ms instead of 0.25 ms at 1440 x 1600 per eye, and
 0.17 ms instead of 1.18 ms at 3234 x 3826.
 
+The outlier correction of the backward pass (Sec. IV-D) also tests pixels at the far plane. In
+the paper it tests finite depths only, so a source sky pixel that lands in a gap of a magnified
+near surface kept its depth and the sky color: close to the railing at the viewpoint
+`bistro-balcony-near`, rows of sky-colored pixels appeared on the railing. Sky cannot be seen
+through a surface, and the same test now replaces such a pixel with the depth of the surface
+around it. This applies to every method that uses the backward pass; our method gains 0.31 dB
+there (28.127 to 28.439 dB). The viewpoint of the expected output below has no sky and is
+unchanged.
+
 The two changes that affect the scores of the method comparison are described with its
 [expected output](MEASUREMENTS.md#expected-output).
 

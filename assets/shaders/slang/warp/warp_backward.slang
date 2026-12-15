@@ -312,17 +312,22 @@ void processPixel(uint3 globalId, uint3 localId)
 
 #if POSTFIX_AA_DEPTH_FIX
     // Outlier correction (Sec. IV-D; Alg. 3, step 3). The four opposing pairs left/right,
-    // up/down and the two diagonals are tested for a finite center depth d. A pair (d1, d2)
-    // supports correction when both pixels are valid and inside the image, d1 and d2 satisfy
-    // Eq. (1) with t = t_s, and d - max(d1, d2) > t_o (1 - d) + eps (supplementary Eq. 2). The
-    // smallest pair mean (d1 + d2) / 2 replaces d for this pixel's back-projection only.
+    // up/down and the two diagonals are tested for the center depth d. A pair (d1, d2) supports
+    // correction when both pixels are valid and inside the image, d1 and d2 satisfy Eq. (1) with
+    // t = t_s, and d - max(d1, d2) > t_o (1 - d) + eps (supplementary Eq. 2). The smallest pair
+    // mean (d1 + d2) / 2 replaces d for this pixel's back-projection only.
+    //
+    // The paper tests finite center depths only. A source sky pixel lands in a gap of a
+    // magnified near surface in the same way as a pixel of a farther surface does, and sky cannot
+    // be seen through a surface, so a center at depth 1 is tested as well; Eq. 2 then reduces to
+    // the center lying behind the pair.
     const float centerDepth = decodeDepth01(p);
     const int2 neighborOffsets[8] = {
         int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
         int2(-1, -1), int2(1, 1), int2(1, -1), int2(-1, 1),
     };
     float repairedDepth = centerDepth;
-    for (int i = 0; i < 4 && centerDepth < 1.0; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         // At the image border the tile holds clamped copies, which do not oppose each other.
         const int2 coordA = pixelCoords + neighborOffsets[i * 2];
