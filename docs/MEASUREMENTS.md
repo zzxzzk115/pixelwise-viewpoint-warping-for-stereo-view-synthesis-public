@@ -10,6 +10,9 @@ the hole region:
 xmake run pvw --sim --scene-profile intel-sponza-study --error-map --max-frames 40
 ```
 
+The hole region is the method's own holes, unless `--hole-mask <bmp>` gives another mask. Hole
+SSIM averages the SSIM map over the region; its windows extend past it.
+
 ## Timing
 
 The benchmark mode plays a camera track, measures every pass on the GPU, and writes a
@@ -40,7 +43,15 @@ splatting, single-layer iterative depth warping and our method at 3234 x 3826 pe
 it also writes `results/quality_table.json` (the same scores, the scores over the hole region and
 the image file names) and, per method, the intermediate images in `results/intermediate/`:
 forward-projected depth, depth after scanline filling, depth after outlier correction, the
-warped image before inpainting with and without the holes marked, and the FLIP error map.
+warped image before inpainting with and without the holes marked, the FLIP error map and the
+method's hole mask.
+
+As in the paper (Sec. VII), the hole scores of every method are taken over one region, the union
+of the holes that the four methods of the paper leave to inpainting (`results/hole_mask.bmp`),
+so that they cover the same pixels; scored over its own holes, a method that leaves fewer holes
+would be scored on fewer, and harder, pixels. The script runs those four methods first, merges
+their masks, and scores every method over the union with `--hole-mask`. `Hole_px` remains the
+count of the method's own holes.
 
 ### Further viewpoints
 

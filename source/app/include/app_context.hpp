@@ -149,6 +149,8 @@ namespace pvw
         std::string cameraTrack;
         // --flicker-csv: per-frame flicker CSV path (debug mode); empty = off.
         std::string flickerCsv;
+        // --hole-mask: mask BMP of the hole-region metrics (debug mode); empty = the method's own.
+        std::string holeMask;
     };
 
     // Render extent of a desktop mode, in order of precedence: --render-width/--render-height,

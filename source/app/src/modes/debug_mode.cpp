@@ -19,8 +19,11 @@
 #if defined(VRF_WITH_IMGUI)
 #include <imgui.h>
 #endif
+#include <vrf/asset/texture.hpp>
 #include <vrf/core/log.hpp>
+#include <vrf/fg/framegraph_import.hpp>
 #include <vrf/fg/framegraph_texture.hpp>
+#include <vrf/gpu/upload.hpp>
 
 #include "camera_track.hpp"
 #include "fps_camera.hpp"
@@ -32,6 +35,7 @@
 #include "passes/metrics_pass.hpp"
 #include "scene_spawn.hpp"
 #include "stereo_pipeline.hpp"
+#include "texture_io.hpp"
 #include "wider_reference.hpp"
 
 namespace pvw
@@ -126,6 +130,15 @@ namespace pvw
                 else
                     vrf::LogError("flicker csv: cannot write {}", context.flickerCsv);
             }
+            if (!context.holeMask.empty())
+            {
+                if (const std::string failure = loadSharedMask(context.device, context.holeMask); !failure.empty())
+                {
+                    if (context.actions)
+                        context.actions->fatal(failure);
+                    return;
+                }
+            }
 
             // Same spawn pose as vr mode (scene_spawn.hpp).
             const glm::vec3     boundsMin = m_Core.scene().boundsMin();
@@ -165,6 +178,9 @@ namespace pvw
             m_DebugView.reset(context);
             m_ErrorMapView.reset(context);
             m_HasErrorMap = false;
+            m_HoleMaskView.reset(context);
+            m_HasHoleMaskView = false;
+            m_SharedMask.reset();
             if (m_FlickerCsv.is_open())
                 m_FlickerCsv.close();
             m_FlickerPrev = {};
@@ -533,8 +549,23 @@ namespace pvw
             // sampling interval.
             const bool wantFlicker = m_FlickerCsv.is_open() && rs.debug.liveMetrics;
             const bool wantSample  = m_MetricState == MetricState::Record;
-            if (m_Metrics && metricSynth >= 0 && warpDebug.holeMask >= 0 && (wantSample || wantFlicker))
+            // With --hole-mask the hole-region scores use the loaded mask, which must match the
+            // render extent; the method's own mask is still shown and dumped.
+            const bool maskFits = !m_SharedMask || (m_SharedMask->fg.GetExtent().width == extent.width &&
+                                                    m_SharedMask->fg.GetExtent().height == extent.height);
+            if (!maskFits && !m_MaskMismatchLogged)
             {
+                vrf::LogError("hole mask: {}x{} does not match the render extent {}x{}; no metrics are taken",
+                              m_SharedMask->fg.GetExtent().width,
+                              m_SharedMask->fg.GetExtent().height,
+                              extent.width,
+                              extent.height);
+                m_MaskMismatchLogged = true;
+            }
+            if (m_Metrics && metricSynth >= 0 && warpDebug.holeMask >= 0 && maskFits && (wantSample || wantFlicker))
+            {
+                const FrameGraphResource scoreMask =
+                    m_SharedMask ? vrf::fg::importTexture(fg, "SharedHoleMask", &m_SharedMask->fg) : warpDebug.holeMask;
                 CameraInfo truthCamera = camera;
                 truthCamera.view       = metricTargetView;
 
@@ -547,14 +578,14 @@ namespace pvw
                     m_Metrics->addFlickerPass(fg,
                                               truth.displayColor,
                                               metricSynth,
-                                              warpDebug.holeMask,
+                                              scoreMask,
                                               extent,
                                               m_FrameIndex,
                                               /*recordReadback*/ true);
                 if (wantSample)
                 {
                     const auto errorMap = m_Metrics->addPass(
-                        fg, truth.displayColor, metricSynth, warpDebug.holeMask, extent, rs.debug.errorMapView);
+                        fg, truth.displayColor, metricSynth, scoreMask, extent, rs.debug.errorMapView);
                     if (errorMap >= 0)
                     {
                         // The panel target is persistent, so the view and --dump-view Error keep
@@ -562,6 +593,12 @@ namespace pvw
                         m_ErrorMapView.ensure(context, extent);
                         m_ErrorMapView.write(fg, m_Core.blitPass(), errorMap, "dbgErrorMap");
                         m_HasErrorMap = true;
+                        // The method's own hole mask, red where a pixel was a hole before
+                        // inpainting; --dump-intermediates writes it as hole_mask.bmp.
+                        m_HoleMaskView.ensure(context, extent);
+                        m_HoleMaskView.write(
+                            fg, m_Core.blitPass(), warpDebug.holeMask, "dbgHoleMask", {}, /*gammaCorrection*/ false);
+                        m_HasHoleMaskView = true;
                     }
                     m_MetricState = MetricState::Waiting;
                     m_MetricWait  = 0;
@@ -758,6 +795,8 @@ namespace pvw
                 content.views.push_back(m_DebugView.labeled(m_DebugLabel));
             if (m_HasErrorMap)
                 content.views.push_back(m_ErrorMapView.labeled("Error map (FLIP)"));
+            if (m_HasHoleMaskView)
+                content.views.push_back(m_HoleMaskView.labeled("Hole mask"));
             return content;
         }
 
@@ -792,6 +831,52 @@ namespace pvw
         PanelTarget m_DebugView;
         PanelTarget m_ErrorMapView;
         bool        m_HasErrorMap {false}; // a sample has been written since attach
+        PanelTarget m_HoleMaskView;
+        bool        m_HasHoleMaskView {false};
+
+        // --hole-mask: the mask of the hole-region scores, red channel above 127 at a hole.
+        std::shared_ptr<LtcLut> m_SharedMask;
+        bool                    m_MaskMismatchLogged {false};
+
+        // Loads the --hole-mask BMP. Returns the failure reason, empty on success.
+        std::string loadSharedMask(vrf::RenderDevice& device, const std::string& path)
+        {
+            uint32_t             width = 0, height = 0;
+            std::vector<uint8_t> rgba;
+            if (auto read = readBmp(path, width, height, rgba); !read)
+                return "hole mask: " + read.error().message;
+            uint64_t holes = 0;
+            for (size_t i = 0; i < rgba.size(); i += 4)
+            {
+                const uint8_t v = rgba[i] > 127 ? 255 : 0;
+                rgba[i] = rgba[i + 1] = rgba[i + 2] = v;
+                holes += v != 0 ? 1u : 0u;
+            }
+            vrf::Texture cpu;
+            cpu.width     = width;
+            cpu.height    = height;
+            cpu.format    = VriFormat_RGBA8_UNORM;
+            cpu.data      = std::move(rgba);
+            auto uploaded = vrf::UploadTexture(device, cpu);
+            if (!uploaded)
+                return "hole mask: " + uploaded.error().message;
+            m_SharedMask      = std::make_shared<LtcLut>();
+            m_SharedMask->gpu = std::move(*uploaded);
+            m_SharedMask->fg  = vrf::fg::Texture::Borrow(
+                device,
+                m_SharedMask->gpu.texture,
+                {.extent       = {width, height},
+                  .depth        = 0,
+                  .format       = VriFormat_RGBA8_UNORM,
+                  .numMipLevels = 1,
+                  .layers       = 1,
+                  .cubemap      = false,
+                  .usage        = VriTextureUsage_ShaderResource},
+                {VriAccess_ShaderResourceRead, VriLayout_ShaderResource, VriPipelineStage_FragmentShader});
+            m_MaskMismatchLogged = false;
+            vrf::LogInfo("hole mask: {} ({}x{}, {} hole px)", path, width, height, holes);
+            return {};
+        }
 
         CameraTrack m_Track; // --camera-track; overrides the fly camera when loaded
         bool        m_HasTrack {false};

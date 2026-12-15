@@ -14,13 +14,19 @@
 # For figures and web pages the script also writes
 #   results/quality_table.json    the settings, the scores above, the scores over the hole region
 #                                 and the file names of all images
+#   results/hole_mask.bmp         the hole region, red: the union of the pixels that the four
+#                                 methods of the paper left to inpainting. As in the paper
+#                                 (Sec. VII), every method is scored over this one region, so the
+#                                 hole scores of different methods cover the same pixels; Hole_px
+#                                 remains the count of the method's own holes. Hole SSIM averages
+#                                 the SSIM map over the region, with windows that extend past it.
 #   results/intermediate/         per method: the forward-projected depth with holes in magenta,
 #                                 the depth after scanline filling, where holes show their depth
 #                                 guide, the depth each pixel is reconstructed with after the
 #                                 outlier correction (none of the three for mesh warping, which
 #                                 has no such stages), the warped image before inpainting, the
-#                                 same with holes in magenta, and the FLIP error map of the final
-#                                 image
+#                                 same with holes in magenta, the FLIP error map of the final
+#                                 image, and its own hole mask
 #
 # Build first with scripts/build.ps1 and download the scenes with scripts/fetch_assets.ps1.
 #
@@ -45,6 +51,7 @@
 #   center/ground_truth_<eye>.bmp          left and right eye rendered directly
 #   center/<method>_<eye>.bmp              the synthesized eyes
 #   center/intermediate/<method>_<eye>_*   the intermediate images of each
+#   center/hole_mask_<eye>.bmp             the shared hole region of each eye
 #   center/quality_table.json              scores per method and eye, and the settings
 param(
     [string[]] $Viewpoints = @(),
@@ -82,6 +89,51 @@ public static class ImageCompare
             bitmap.UnlockBits(data);
             return bytes;
         }
+    }
+
+    static void Save(string path, byte[] bytes, int width, int height)
+    {
+        using (var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+        {
+            var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly,
+                                       PixelFormat.Format24bppRgb);
+            Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+            bitmap.UnlockBits(data);
+            bitmap.Save(path, ImageFormat.Bmp);
+        }
+    }
+
+    // Pixels of a hole mask written by pvw: red channel above 127.
+    public static long MaskCount(string path)
+    {
+        int w, h;
+        byte[] a = Load(path, out w, out h);
+        int stride = a.Length / h;
+        long count = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (a[y * stride + x * 3 + 2] > 127) ++count;
+        return count;
+    }
+
+    // Writes the union of hole masks as a mask (red at a hole) and returns its pixel count.
+    public static long MaskUnion(string[] paths, string output)
+    {
+        int w = 0, h = 0;
+        byte[] union = null;
+        foreach (string path in paths)
+        {
+            int wa, ha;
+            byte[] a = Load(path, out wa, out ha);
+            if (union == null) { w = wa; h = ha; union = new byte[a.Length]; }
+            if (wa != w || ha != h) throw new ArgumentException("mask sizes differ");
+            int stride = a.Length / h;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    if (a[y * stride + x * 3 + 2] > 127) union[y * stride + x * 3 + 2] = 255;
+        }
+        Save(output, union, w, h);
+        return MaskCount(output);
     }
 
     // PSNR over the three color channels of two 8-bit images, peak value 255.
@@ -178,11 +230,55 @@ $methods = @(
 
 # Intermediate images the application writes in the same run with --dump-intermediates. Mesh
 # warping rasterizes the grid directly, so it has no forward depth projection and no depth filling.
-$views = @('forward_depth', 'filled_depth', 'corrected_depth', 'warped', 'warped_holes', 'flip_error')
+$views = @('forward_depth', 'filled_depth', 'corrected_depth', 'warped', 'warped_holes', 'flip_error', 'hole_mask')
 
 $warp    = @('--warp-mode', 'left-to-right', '--wider-reference', (Format-Number $widening))
 $measure = @('--live-metrics-interval', '5', '--error-map')
 $pattern = 'quality: frame FLIP (\S+) SSIM (\S+) PSNR \S+ RMSE \S+ \| hole FLIP (\S+) SSIM (\S+) PSNR (\S+) RMSE \S+ \| holes (\d+) px'
+# The methods of the paper, whose holes form the shared hole region.
+$paperMethods = $methods[0..3]
+
+# Runs one method and returns its log. With $Mask the hole scores are taken over that mask;
+# with $Prefix the intermediate images are written.
+function Invoke-Method($Arguments, [string] $What, [string] $Image, [string] $View, [string] $Mask, [string] $Prefix) {
+    if ($Mask) { $Arguments += @('--hole-mask', $Mask) }
+    if ($Prefix) { $Arguments += @('--dump-intermediates', $Prefix) }
+    return Invoke-Pvw $Arguments $What $Image $View
+}
+
+# The quality line of a log.
+function Get-Quality($Log, [string] $What) {
+    $line = $Log | Select-String $pattern | Select-Object -Last 1
+    if (-not $line) { throw "no quality line in the log of '$What'" }
+    return $line.Matches[0].Groups
+}
+
+# Scores of every method over the frame and over the shared hole region. The methods of the
+# paper run first, each with its own mask, and the union of their masks is written to $MaskPath;
+# they are then scored once more over it, and the other methods over it directly. Returns, per
+# method key, the log of the run that produced the image and the quality line over the shared
+# region.
+function Invoke-Methods($Common, [string] $What, [string] $ImageOf, [string] $PrefixOf, [string] $View,
+                        [string] $MaskPath, [string] $Scratch) {
+    $runs = @{}
+    foreach ($m in $paperMethods) {
+        $runs[$m.Key] = @{ Log = Invoke-Method ($Common + $m.Args) "${What}: $($m.Name)" ($ImageOf -f $m.Key) $View '' ($PrefixOf -f $m.Key) }
+    }
+    $masks = [string[]] @($paperMethods | ForEach-Object { ($PrefixOf -f $_.Key) + 'hole_mask.bmp' })
+    foreach ($mask in $masks) { if (-not (Test-Path $mask)) { throw "pvw did not save $mask" } }
+    $count = [ImageCompare]::MaskUnion($masks, $MaskPath)
+    foreach ($m in $methods) {
+        if ($runs.ContainsKey($m.Key)) {
+            $log = Invoke-Method ($Common + $m.Args) "${What}: $($m.Name), shared hole region" $Scratch $View $MaskPath ''
+            $runs[$m.Key].Hole = Get-Quality $log $m.Name
+        } else {
+            $log = Invoke-Method ($Common + $m.Args) "${What}: $($m.Name)" ($ImageOf -f $m.Key) $View $MaskPath ($PrefixOf -f $m.Key)
+            $runs[$m.Key] = @{ Log = $log; Hole = Get-Quality $log $m.Name }
+        }
+    }
+    Remove-Item $Scratch -ErrorAction SilentlyContinue
+    return @{ Runs = $runs; MaskPx = $count }
+}
 
 function Get-Settings($View) {
     [ordered]@{
@@ -212,23 +308,25 @@ function Invoke-Viewpoint($View, [string] $outDir) {
     $truth = Join-Path $outDir 'ground_truth.bmp'
     Invoke-Pvw ($common + @('--warp-mode', 'none')) "$($View.Id): ground truth (right eye rendered directly)" $truth | Out-Null
 
+    foreach ($m in $methods) { Remove-Item (Join-Path $midDir "$($m.Key)_*.bmp") -ErrorAction SilentlyContinue }
+    $scored = Invoke-Methods ($common + $warp + $measure) $View.Id (Join-Path $outDir '{0}.bmp') `
+                             (Join-Path $midDir '{0}_') 'Right' (Join-Path $outDir 'hole_mask.bmp') (Join-Path $outDir 'scoring.bmp')
+
     $rows    = @()
     $entries = @()
     foreach ($m in $methods) {
         $image = Join-Path $outDir "$($m.Key).bmp"
-        Remove-Item (Join-Path $midDir "$($m.Key)_*.bmp") -ErrorAction SilentlyContinue
-        $log = Invoke-Pvw ($common + $warp + $measure + $m.Args +
-                           @('--dump-intermediates', (Join-Path $midDir "$($m.Key)_"))) "$($View.Id): $($m.Name)" $image
-        $line = $log | Select-String $pattern | Select-Object -Last 1
-        if (-not $line) { throw "no quality line in the log of '$($m.Name)'" }
-        $g = $line.Matches[0].Groups
+        $log   = $scored.Runs[$m.Key].Log
+        $g     = Get-Quality $log $m.Name
+        $hole  = $scored.Runs[$m.Key].Hole
+        $own   = [ImageCompare]::MaskCount((Join-Path $midDir "$($m.Key)_hole_mask.bmp"))
         $psnr = [ImageCompare]::Psnr($image, $truth).ToString('F3', [cultureinfo]::InvariantCulture)
         $rows += [pscustomobject]@{
             Method  = $m.Name
             PSNR_dB = $psnr
             SSIM    = $g[2].Value
             FLIP    = $g[1].Value
-            Hole_px = $g[6].Value
+            Hole_px = $own
         }
 
         $files = [ordered]@{ result = "$($m.Key).bmp" }
@@ -244,10 +342,10 @@ function Invoke-Viewpoint($View, [string] $outDir) {
             psnr_db      = [double]$psnr
             ssim         = [double]$g[2].Value
             flip         = [double]$g[1].Value
-            hole_px      = [int]$g[6].Value
-            hole_psnr_db = [double]$g[5].Value
-            hole_ssim    = [double]$g[4].Value
-            hole_flip    = [double]$g[3].Value
+            hole_px      = [int]$own
+            hole_psnr_db = [double]$hole[5].Value
+            hole_ssim    = [double]$hole[4].Value
+            hole_flip    = [double]$hole[3].Value
             images       = $files
         }
     }
@@ -258,11 +356,13 @@ function Invoke-Viewpoint($View, [string] $outDir) {
     Write-Host "wrote $csv"
 
     # psnr_db is computed from the saved images; the hole_* scores are the application's figures
-    # over the pixels the method left to inpainting.
+    # over the shared hole region, hole_px is the count of the method's own holes.
     $json = Join-Path $outDir 'quality_table.json'
     $document = [ordered]@{
         settings     = Get-Settings $View
         ground_truth = 'ground_truth.bmp'
+        hole_region  = [ordered]@{ image = 'hole_mask.bmp'; px = $scored.MaskPx
+                                   methods = @($paperMethods | ForEach-Object { $_.Key }) }
         methods      = $entries
     }
     [IO.File]::WriteAllText($json, ($document | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
@@ -301,19 +401,27 @@ function Invoke-CenterViewpoint($View, [string] $outDir) {
     $size = $log | Select-String 'center view (\d+) x (\d+)' | Select-Object -Last 1
     if (-not $size) { throw 'no center view size in the log' }
 
+    # Each eye has its own shared hole region, from the methods of the paper for that eye.
+    $scored = @{}
+    $maskPx = [ordered]@{}
+    foreach ($eye in 'left', 'right') {
+        foreach ($m in $methods) { Remove-Item (Join-Path $midDir "$($m.Key)_${eye}_*.bmp") -ErrorAction SilentlyContinue }
+        $panel = if ($eye -eq 'left') { 'Left' } else { 'Right' }
+        $scored[$eye] = Invoke-Methods ($common + $warp + $measure + @('--center-eye', $eye)) "$($View.Id), center, $eye eye" `
+                                       (Join-Path $dir "{0}_$eye.bmp") (Join-Path $midDir "{0}_${eye}_") $panel `
+                                       (Join-Path $dir "hole_mask_$eye.bmp") (Join-Path $dir 'scoring.bmp')
+        $maskPx[$eye] = $scored[$eye].MaskPx
+    }
+
     $entries = @()
     foreach ($m in $methods) {
         $eyes = [ordered]@{}
         foreach ($eye in 'left', 'right') {
             $image = Join-Path $dir "$($m.Key)_$eye.bmp"
-            Remove-Item (Join-Path $midDir "$($m.Key)_${eye}_*.bmp") -ErrorAction SilentlyContinue
-            $panel = if ($eye -eq 'left') { 'Left' } else { 'Right' }
-            $log = Invoke-Pvw ($common + $warp + $measure + $m.Args +
-                               @('--center-eye', $eye, '--dump-intermediates', (Join-Path $midDir "$($m.Key)_${eye}_"))) `
-                              "$($View.Id), center: $($m.Name), $eye eye" $image $panel
-            $line = $log | Select-String $pattern | Select-Object -Last 1
-            if (-not $line) { throw "no quality line in the log of '$($m.Name)', $eye eye" }
-            $g = $line.Matches[0].Groups
+            $log   = $scored[$eye].Runs[$m.Key].Log
+            $g     = Get-Quality $log "$($m.Name), $eye eye"
+            $hole  = $scored[$eye].Runs[$m.Key].Hole
+            $own   = [ImageCompare]::MaskCount((Join-Path $midDir "$($m.Key)_${eye}_hole_mask.bmp"))
             $files = [ordered]@{ result = "$($m.Key)_$eye.bmp" }
             foreach ($v in $views) {
                 $file = "intermediate/$($m.Key)_${eye}_$v.bmp"
@@ -324,10 +432,10 @@ function Invoke-CenterViewpoint($View, [string] $outDir) {
                 psnr_db      = [Math]::Round([ImageCompare]::Psnr($image, $truth[$eye]), 3)
                 ssim         = [double]$g[2].Value
                 flip         = [double]$g[1].Value
-                hole_px      = [int]$g[6].Value
-                hole_psnr_db = [double]$g[5].Value
-                hole_ssim    = [double]$g[4].Value
-                hole_flip    = [double]$g[3].Value
+                hole_px      = [int]$own
+                hole_psnr_db = [double]$hole[5].Value
+                hole_ssim    = [double]$hole[4].Value
+                hole_flip    = [double]$hole[3].Value
                 images       = $files
             }
         }
@@ -349,6 +457,11 @@ function Invoke-CenterViewpoint($View, [string] $outDir) {
         settings     = $settings
         center_view  = 'center_view.bmp'
         ground_truth = [ordered]@{ left = 'ground_truth_left.bmp'; right = 'ground_truth_right.bmp' }
+        hole_region  = [ordered]@{
+            left    = [ordered]@{ image = 'hole_mask_left.bmp'; px = $maskPx.left }
+            right   = [ordered]@{ image = 'hole_mask_right.bmp'; px = $maskPx.right }
+            methods = @($paperMethods | ForEach-Object { $_.Key })
+        }
         methods      = $entries
     }
     $json = Join-Path $dir 'quality_table.json'

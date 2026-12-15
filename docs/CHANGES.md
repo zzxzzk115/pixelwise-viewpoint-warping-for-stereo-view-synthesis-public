@@ -2,7 +2,12 @@
 
 ## Changes since the paper
 
-None in this version.
+The quality script scores the hole region as the paper does. It took the hole scores of each
+method over that method's own holes, so the scores of different methods covered different
+pixels, and a method that leaves fewer holes was scored on fewer and harder ones. Every method is
+now scored over the union of the holes of the four methods of the paper, which is the region of
+Table III of the paper. `--hole-mask` gives the application that region; the full-image scores
+are unchanged.
 
 ## Differences from the paper and known limitations
 

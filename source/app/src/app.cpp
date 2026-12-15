@@ -83,6 +83,7 @@ namespace pvw
             {"corrected_depth", kIntermediateViews[3], IntermediateView::WarpCorrectedDepth},
             {"warped", kIntermediateViews[4], IntermediateView::WarpBackward},
             {"warped_holes", kIntermediateViews[5], IntermediateView::WarpBackwardHoles},
+            {"hole_mask", "hole mask", IntermediateView::None},
         };
         const IntermediateView previous = m_RenderSettings.debug.intermediateView;
         for (const Image& image : images)

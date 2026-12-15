@@ -46,6 +46,59 @@ namespace pvw
         return true;
     }
 
+    vrf::Expected<void> readBmp(const std::string& path, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgba)
+    {
+        FILE* file = std::fopen(path.c_str(), "rb");
+        if (!file)
+            return vrf::MakeError("texture_io: cannot open " + path);
+        uint8_t    header[54] {};
+        const bool read  = std::fread(header, 1, sizeof(header), file) == sizeof(header);
+        const auto get32 = [&](const size_t at) {
+            return uint32_t {header[at]} | (uint32_t {header[at + 1]} << 8) | (uint32_t {header[at + 2]} << 16) |
+                   (uint32_t {header[at + 3]} << 24);
+        };
+        const uint32_t offset      = get32(10);
+        const int32_t  w           = static_cast<int32_t>(get32(18));
+        const int32_t  h           = static_cast<int32_t>(get32(22));
+        const uint32_t bpp         = uint32_t {header[28]} | (uint32_t {header[29]} << 8);
+        const uint32_t compression = get32(30);
+        // BI_RGB, or BI_BITFIELDS with the standard masks of a 32-bit image.
+        if (!read || header[0] != 'B' || header[1] != 'M' || w <= 0 || h == 0 || (bpp != 24 && bpp != 32) ||
+            (compression != 0 && !(compression == 3 && bpp == 32)))
+        {
+            std::fclose(file);
+            return vrf::MakeError("texture_io: " + path + " is not an uncompressed 24- or 32-bit BMP");
+        }
+        width                        = static_cast<uint32_t>(w);
+        height                       = static_cast<uint32_t>(h < 0 ? -h : h);
+        const uint32_t       bytes   = bpp / 8;
+        const uint32_t       rowSize = (width * bytes + 3u) & ~3u;
+        std::vector<uint8_t> row(rowSize);
+        rgba.assign(size_t {width} * height * 4, 0);
+        std::fseek(file, static_cast<long>(offset), SEEK_SET);
+        for (uint32_t r = 0; r < height; ++r)
+        {
+            if (std::fread(row.data(), 1, rowSize, file) != rowSize)
+            {
+                std::fclose(file);
+                return vrf::MakeError("texture_io: " + path + " is truncated");
+            }
+            // Rows are bottom-up unless the height is negative.
+            const uint32_t y   = h > 0 ? height - 1 - r : r;
+            uint8_t*       out = rgba.data() + size_t {y} * width * 4;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint8_t* in = row.data() + size_t {x} * bytes;
+                out[x * 4 + 0]    = in[2];
+                out[x * 4 + 1]    = in[1];
+                out[x * 4 + 2]    = in[0];
+                out[x * 4 + 3]    = 255;
+            }
+        }
+        std::fclose(file);
+        return {};
+    }
+
     vrf::Expected<void> readbackTexture(vrf::RenderDevice& device, vrf::fg::Texture& texture, std::vector<uint8_t>& out)
     {
         const auto extent = texture.GetExtent();

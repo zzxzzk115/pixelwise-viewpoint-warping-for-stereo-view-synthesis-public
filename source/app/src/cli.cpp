@@ -121,8 +121,8 @@ namespace pvw
                 .default_value(std::string {})
                 .help("debug mode, with --max-frames: after the final frame also write the panels "
                       "the current settings produce to <prefix><name>.bmp at render resolution, "
-                      "name being flip_error (needs --error-map), forward_depth, filled_depth, "
-                      "corrected_depth, warped and warped_holes");
+                      "name being flip_error and hole_mask (both need --error-map), forward_depth, "
+                      "filled_depth, corrected_depth, warped and warped_holes");
             // Debug-mode viewpoint. The values match the Position/Yaw/Pitch readout of the Debug
             // panel.
             program.add_argument("--camera-pos")
@@ -401,6 +401,12 @@ namespace pvw
                 .help("show the per-pixel FLIP error of the whole frame (magma colormap) in an "
                       "'Error map' viewport panel, updated at each measurement. Implies "
                       "--live-metrics. Write it to disk with --dump-view Error");
+            program.add_argument("--hole-mask")
+                .default_value(std::string {})
+                .help("debug mode: score the hole-region metrics on this mask instead of the method's "
+                      "own: a BMP of the render size whose red channel is above 127 at a hole, as "
+                      "written by --dump-intermediates (hole_mask.bmp). Lets several methods be scored "
+                      "on one shared mask");
             program.add_argument("--flicker-csv")
                 .default_value(std::string {})
                 .help("debug mode: write per-frame flicker, over the frame and over the hole region, "
@@ -465,6 +471,7 @@ namespace pvw
             s.benchmarkAtomics       = program.get<bool>("--benchmark-atomics");
             s.cameraTrack            = program.get<std::string>("--camera-track");
             s.flickerCsv             = program.get<std::string>("--flicker-csv");
+            s.holeMask               = program.get<std::string>("--hole-mask");
         }
 
         // Screen-space reflections are enabled by default only in benchmark mode.

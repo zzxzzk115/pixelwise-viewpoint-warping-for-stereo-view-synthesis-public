@@ -20,8 +20,14 @@
 #                                 guide, the depth each pixel is reconstructed with after the
 #                                 outlier correction (none of the three for mesh warping, which
 #                                 has no such stages), the warped image before inpainting, the
-#                                 same with holes in magenta, and the FLIP error map of the final
-#                                 image
+#                                 same with holes in magenta, the FLIP error map of the final
+#                                 image, and its own hole mask
+#   results/hole_mask.bmp         the hole region, red: the union of the pixels that the four
+#                                 methods of the paper left to inpainting. As in the paper
+#                                 (Sec. VII), every method is scored over this one region, so the
+#                                 hole scores of different methods cover the same pixels; Hole_px
+#                                 remains the count of the method's own holes. Hole SSIM averages
+#                                 the SSIM map over the region, with windows that extend past it.
 #
 # --viewpoints all, or a comma-separated list of the ids below, renders further viewpoints for
 # figures and web pages instead. Each one gets the same files in results/<id>/, and
@@ -44,6 +50,7 @@
 #   center/ground_truth_<eye>.bmp          left and right eye rendered directly
 #   center/<method>_<eye>.bmp              the synthesized eyes
 #   center/intermediate/<method>_<eye>_*   the intermediate images of each
+#   center/hole_mask_<eye>.bmp             the shared hole region of each eye
 #   center/quality_table.json              scores per method and eye, and the settings
 #
 # Build first with scripts/build.sh and download the scenes with scripts/fetch_assets.sh.
@@ -131,6 +138,66 @@ print("%.3f" % (10.0 * math.log10(255.0 * 255.0 / mse)))
 PY
 }
 
+# mask_tool count <mask> | mask_tool union <output> <mask>...: the pixels of a hole mask written by
+# pvw (red channel above 127), or the union of several written as a 24-bit BMP, whose pixel count
+# is printed.
+mask_tool() {
+    "$python" - "$@" <<'PY'
+import struct
+import sys
+
+
+def load(path):
+    with open(path, "rb") as file:
+        data = file.read()
+    if data[:2] != b"BM":
+        raise SystemExit(path + " is not a BMP file")
+    offset, = struct.unpack_from("<I", data, 10)
+    width, height = struct.unpack_from("<ii", data, 18)
+    bits, compression = struct.unpack_from("<HI", data, 28)
+    if bits not in (24, 32) or compression not in (0, 3):
+        raise SystemExit(path + ": unsupported BMP encoding")
+    channels = bits // 8
+    stride = (width * channels + 3) & ~3
+    rows = abs(height)
+    # Hole flags (0 or 1) per row, in file order.
+    flag = bytes(1 if v > 127 else 0 for v in range(256))
+    holes = []
+    for y in range(rows):
+        row = data[offset + y * stride:offset + y * stride + width * channels]
+        holes.append(row[2::channels].translate(flag))
+    return width, height, holes
+
+
+if sys.argv[1] == "count":
+    print(sum(sum(row) for row in load(sys.argv[2])[2]))
+    raise SystemExit(0)
+
+output = sys.argv[2]
+union = None
+for path in sys.argv[3:]:
+    width, height, holes = load(path)
+    if union is None:
+        size, union = (width, height), holes
+    elif (width, height) != size:
+        raise SystemExit("mask sizes differ")
+    else:
+        union = [(int.from_bytes(a, "little") | int.from_bytes(b, "little")).to_bytes(len(a), "little")
+                 for a, b in zip(union, holes)]
+width, height = size
+stride = (width * 3 + 3) & ~3
+red = bytes(255 if v else 0 for v in range(256))
+with open(output, "wb") as file:
+    file.write(b"BM" + struct.pack("<IHHI", 54 + stride * abs(height), 0, 0, 54))
+    file.write(struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, stride * abs(height), 0, 0, 0, 0))
+    for row in union:
+        line = bytearray(stride)
+        line[2:width * 3:3] = row.translate(red)
+        file.write(line)
+print(sum(sum(row) for row in union))
+PY
+}
+
 # Viewpoints: id | label | scene | profile | width | height | fov | area lights | sky | position |
 # yaw | pitch. Position, yaw and pitch are the values of --camera-pos, --camera-yaw and
 # --camera-pitch; the first viewpoint is the spawn pose of the scene profile and is run without them.
@@ -176,7 +243,7 @@ methods=('--warp-method graphics'
 
 # Intermediate images the application writes in the same run with --dump-intermediates. Mesh
 # warping rasterizes the grid directly, so it has no forward depth projection and no depth filling.
-views=(forward_depth filled_depth corrected_depth warped warped_holes flip_error)
+views=(forward_depth filled_depth corrected_depth warped warped_holes flip_error hole_mask)
 
 warp=(--warp-mode left-to-right --wider-reference "$widening")
 measure=(--live-metrics-interval 5 --error-map)
@@ -244,6 +311,50 @@ view_args() {
     fi
 }
 
+# quality_values <log> <description>: the scores of the quality line of a log, as "<FLIP> <SSIM>
+# <hole FLIP> <hole SSIM> <hole PSNR> <holes>".
+quality_values() {
+    local line values
+    line="$(grep 'quality: frame FLIP' "$1" | tail -n 1 || true)"
+    values="$(printf '%s\n' "$line" | sed -n "s/.*$pattern.*/\1 \2 \3 \4 \5 \6/p")"
+    [ -n "$values" ] || { echo "no quality line in the log of '$2'" >&2; return 1; }
+    echo "$values"
+}
+
+# score_methods <logs> <directory> <suffix> <intermediate directory> <panel> <mask> <description>
+# <arguments...>: runs every method and keeps, per method key, the log of the run that produced
+# its image as <logs>/<key>.log and the log with the scores over the shared hole region as
+# <logs>/<key>.hole.log. The methods run first, each with its own mask; the union of their masks
+# is written to <mask>, and its pixel count to mask_px. They are then scored once more over it.
+score_methods() {
+    local logs="$1" dir="$2" suffix="$3" mid="$4" panel="$5" mask="$6" what="$7"
+    shift 7
+    local i key masks=()
+    mkdir -p "$logs"
+    for i in "${!names[@]}"; do
+        key="${keys[$i]}"
+        rm -f "$mid/${key}${suffix}_"*.bmp
+        # shellcheck disable=SC2086  # the method arguments are split on purpose
+        run_pvw "$what: ${names[$i]}" "$dir/${key}${suffix}.bmp" "$panel" "$@" ${methods[$i]} \
+                --dump-intermediates "$mid/${key}${suffix}_"
+        cp "$log" "$logs/$key.log"
+        masks+=("$mid/${key}${suffix}_hole_mask.bmp")
+        [ -f "$mid/${key}${suffix}_hole_mask.bmp" ] || { echo "pvw did not save the hole mask of '${names[$i]}'" >&2; exit 1; }
+    done
+    mask_px="$(mask_tool union "$mask" "${masks[@]}")"
+    for i in "${!names[@]}"; do
+        key="${keys[$i]}"
+        # shellcheck disable=SC2086
+        run_pvw "$what: ${names[$i]}, shared hole region" "$dir/scoring.bmp" "$panel" "$@" ${methods[$i]} \
+                --hole-mask "$mask"
+        cp "$log" "$logs/$key.hole.log"
+    done
+    rm -f "$dir/scoring.bmp" "$log"
+}
+
+# paper_keys_json: the keys of the methods of the paper as a JSON array.
+paper_keys_json() { printf '["%s", "%s", "%s", "%s"]' "${keys[0]}" "${keys[1]}" "${keys[2]}" "${keys[3]}"; }
+
 # run_viewpoint <row> <directory>: renders the target eye directly and with the four methods, and
 # writes the images, the table and the JSON file of one viewpoint.
 run_viewpoint() {
@@ -258,28 +369,31 @@ run_viewpoint() {
     local truth="$out_dir/ground_truth.bmp"
     run_pvw "$id: ground truth (right eye rendered directly)" "$truth" Right "${common[@]}" --warp-mode none
 
+    local logs="$out_dir/.logs" mask_px
+    score_methods "$logs" "$out_dir" "" "$out_dir/intermediate" Right "$out_dir/hole_mask.bmp" "$id" \
+                  "${common[@]}" "${warp[@]}" "${measure[@]}"
+
     local csv="$out_dir/quality_table.csv"
     local json="$out_dir/quality_table.json"
     echo '"Method","PSNR_dB","SSIM","FLIP","Hole_px"' >"$csv"
     # psnr_db is computed from the saved images; the hole_* scores are the application's figures
-    # over the pixels the method left to inpainting.
+    # over the shared hole region, hole_px is the count of the method's own holes.
     {
         printf '{\n  "settings": '
         settings_json "$1" '  '
-        printf '  ,\n  "ground_truth": "ground_truth.bmp",\n  "methods": [\n'
+        printf '  ,\n  "ground_truth": "ground_truth.bmp",\n'
+        printf '  "hole_region": {"image": "hole_mask.bmp", "px": %s, "methods": %s},\n  "methods": [\n' \
+               "$mask_px" "$(paper_keys_json)"
     } >"$json"
-    local i key image line values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
+    local i key image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
         image="$out_dir/$key.bmp"
-        rm -f "$out_dir/intermediate/${key}_"*.bmp
-        # shellcheck disable=SC2086  # the method arguments are split on purpose
-        run_pvw "$id: ${names[$i]}" "$image" Right "${common[@]}" "${warp[@]}" "${measure[@]}" ${methods[$i]} \
-                --dump-intermediates "$out_dir/intermediate/${key}_"
-        line="$(grep 'quality: frame FLIP' "$log" | tail -n 1 || true)"
-        values="$(printf '%s\n' "$line" | sed -n "s/.*$pattern.*/\1 \2 \3 \4 \5 \6/p")"
-        [ -n "$values" ] || { echo "no quality line in the log of '${names[$i]}'" >&2; exit 1; }
-        read -r flip ssim hole_flip hole_ssim hole_psnr holes <<<"$values"
+        values="$(quality_values "$logs/$key.log" "${names[$i]}")" || exit 1
+        read -r flip ssim _ _ _ _ <<<"$values"
+        values="$(quality_values "$logs/$key.hole.log" "${names[$i]}")" || exit 1
+        read -r _ _ hole_flip hole_ssim hole_psnr _ <<<"$values"
+        holes="$(mask_tool count "$out_dir/intermediate/${key}_hole_mask.bmp")"
         score="$(psnr "$image" "$truth")"
         echo "\"${names[$i]}\",\"$score\",\"$ssim\",\"$flip\",\"$holes\"" >>"$csv"
 
@@ -298,7 +412,8 @@ run_viewpoint() {
                "$key" "${names[$i]}" "$score" "$ssim" "$flip" "$holes" "$hole_psnr" "$hole_ssim" "$hole_flip" "$images" >>"$json"
     done
     printf '\n  ]\n}\n' >>"$json"
-    rm -f "$log"
+    rm -f "$logs"/*.log
+    rmdir "$logs"
 
     column -s, -t "$csv" 2>/dev/null | tr -d '"' || cat "$csv"
     echo "wrote $csv"
@@ -335,32 +450,40 @@ print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half)
     size="$(sed -n 's/.*center view \([0-9]*\) x \([0-9]*\).*/\1 \2/p' "$log" | tail -n 1)"
     [ -n "$size" ] || { echo "no center view size in the log" >&2; exit 1; }
 
+    # Each eye has its own shared hole region, from the four methods for that eye.
+    local eye panel mask_px mask_left mask_right
+    for eye in left right; do
+        panel=Right
+        [ "$eye" = right ] || panel=Left
+        score_methods "$dir/.logs_$eye" "$dir" "_$eye" "$dir/intermediate" "$panel" "$dir/hole_mask_$eye.bmp" \
+                      "$id, center, $eye eye" "${common[@]}" "${center_warp[@]}" "${measure[@]}" --center-eye "$eye"
+        if [ "$eye" = left ]; then mask_left="$mask_px"; else mask_right="$mask_px"; fi
+    done
+
     local json="$dir/quality_table.json"
     {
         printf '{\n  "settings": '
         # shellcheck disable=SC2086  # width and height are two arguments
         settings_json "$1" '  ' $size
         printf '  ,\n  "center_view": "center_view.bmp",\n'
-        printf '  "ground_truth": {"left": "ground_truth_left.bmp", "right": "ground_truth_right.bmp"},\n  "methods": [\n'
+        printf '  "ground_truth": {"left": "ground_truth_left.bmp", "right": "ground_truth_right.bmp"},\n'
+        printf '  "hole_region": {"left": {"image": "hole_mask_left.bmp", "px": %s}, "right": {"image": "hole_mask_right.bmp", "px": %s}, "methods": %s},\n  "methods": [\n' \
+               "$mask_left" "$mask_right" "$(paper_keys_json)"
     } >"$json"
-    local i key eye panel image line values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
+    local i key logs image values flip ssim hole_flip hole_ssim hole_psnr holes score images count v file
     echo 'Method, eye: PSNR_dB, Hole_px'
     for i in "${!names[@]}"; do
         key="${keys[$i]}"
         [ "$i" -eq 0 ] || echo ',' >>"$json"
         printf '    {"key": "%s", "name": "%s", "eyes": {' "$key" "${names[$i]}" >>"$json"
         for eye in left right; do
-            panel=Right
-            [ "$eye" = right ] || panel=Left
+            logs="$dir/.logs_$eye"
             image="$dir/${key}_$eye.bmp"
-            rm -f "$dir/intermediate/${key}_${eye}_"*.bmp
-            # shellcheck disable=SC2086  # the method arguments are split on purpose
-            run_pvw "$id, center: ${names[$i]}, $eye eye" "$image" "$panel" "${common[@]}" "${center_warp[@]}" \
-                    "${measure[@]}" ${methods[$i]} --center-eye "$eye" --dump-intermediates "$dir/intermediate/${key}_${eye}_"
-            line="$(grep 'quality: frame FLIP' "$log" | tail -n 1 || true)"
-            values="$(printf '%s\n' "$line" | sed -n "s/.*$pattern.*/\1 \2 \3 \4 \5 \6/p")"
-            [ -n "$values" ] || { echo "no quality line in the log of '${names[$i]}', $eye eye" >&2; exit 1; }
-            read -r flip ssim hole_flip hole_ssim hole_psnr holes <<<"$values"
+            values="$(quality_values "$logs/$key.log" "${names[$i]}, $eye eye")" || exit 1
+            read -r flip ssim _ _ _ _ <<<"$values"
+            values="$(quality_values "$logs/$key.hole.log" "${names[$i]}, $eye eye")" || exit 1
+            read -r _ _ hole_flip hole_ssim hole_psnr _ <<<"$values"
+            holes="$(mask_tool count "$dir/intermediate/${key}_${eye}_hole_mask.bmp")"
             score="$(psnr "$image" "$dir/ground_truth_$eye.bmp")"
             echo "${names[$i]}, $eye: $score, $holes"
 
@@ -381,7 +504,10 @@ print("%.6f %.6f %.6f" % (x + math.sin(yaw) * half, y, z - math.cos(yaw) * half)
         printf '}}' >>"$json"
     done
     printf '\n  ]\n}\n' >>"$json"
-    rm -f "$log"
+    for eye in left right; do
+        rm -f "$dir/.logs_$eye"/*.log
+        rmdir "$dir/.logs_$eye"
+    done
     echo "wrote $json"
 }
 

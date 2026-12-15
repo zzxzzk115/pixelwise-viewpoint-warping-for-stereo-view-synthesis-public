@@ -23,4 +23,8 @@ namespace pvw
 
     // Writes pixels in BGRA byte order as a BMP.
     [[nodiscard]] bool writeBmp(const std::string& path, const uint8_t* bgra, uint32_t width, uint32_t height);
+
+    // Reads an uncompressed 24- or 32-bit BMP into `rgba` (RGBA8, top row first).
+    [[nodiscard]] vrf::Expected<void>
+    readBmp(const std::string& path, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgba);
 } // namespace pvw
