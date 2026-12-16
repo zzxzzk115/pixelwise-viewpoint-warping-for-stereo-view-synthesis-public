@@ -3,8 +3,8 @@ name: Release
 # Builds standalone packages of the renderer for Windows, Linux and macOS: the executable with the
 # cooked shader library, the camera tracks and the lookup textures next to it. The scenes are not
 # included; the program downloads them on first use. A tag v* publishes the packages as a GitHub
-# release with the notes in .github/release-notes.md; a manual run only uploads them as workflow
-# artifacts. The Linux package is built on Ubuntu 24.04 with GCC 14, whose C++ runtime is the one
+# release with the notes in .github/release-notes.md, as a pre-release when the tag has a suffix
+# (v1.0.0-rc.1); a manual run only uploads them as workflow artifacts. The Linux package is built on Ubuntu 24.04 with GCC 14, whose C++ runtime is the one
 # that release ships, so that it runs on that release and newer distributions. xmake is built from
 # source there, because its prebuilt binary needs a newer C library.
 on:
@@ -125,3 +125,4 @@ jobs:
           --repo "${{ github.repository }}"
           --title "${{ github.ref_name }}"
           --notes-file .github/release-notes.md
+          ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}

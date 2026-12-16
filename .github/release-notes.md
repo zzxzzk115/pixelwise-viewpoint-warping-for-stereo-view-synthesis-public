@@ -1,5 +1,6 @@
 Prebuilt packages of the renderer for the paper *Pixel-wise Viewpoint Warping for Stereo View
-Synthesis* (IEEE TVCG), built from the `main` branch. They include the improvements made after
+Synthesis* (IEEE TVCG), built from the `main` branch. The [project page](https://zzxzzk115.github.io/pixelwise-viewpoint-warping-project-page/) has an
+overview of the method and a live demo in the browser. They include the improvements made after
 publication, which are listed in [Changes since the paper](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/blob/main/docs/CHANGES.md). The
 sources of the implementation that corresponds to the paper are at the tag
 [`tvcg-2026`](https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public/tree/tvcg-2026).
