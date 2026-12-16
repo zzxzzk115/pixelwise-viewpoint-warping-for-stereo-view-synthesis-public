@@ -88,22 +88,22 @@ Expected output of the script without arguments, measured on an NVIDIA RTX 4090 
 
 | Method | PSNR (dB) | FLIP | Grid cells (%) | Paper PSNR (dB) | Paper FLIP |
 | --- | --- | --- | --- | --- | --- |
-| Mesh-based warping (1:1 grid) | 37.480 | 0.0189 | 100 | 37.334 | 0.01862 |
-| 2x2 depth splatting | 37.868 | 0.0180 | | 33.886 | 0.02125 |
-| Iterative depth (single layer) | 37.333 | 0.0184 | | 37.009 | 0.01878 |
-| Ours | 38.281 | 0.0177 | | 37.686 | 0.01819 |
-| Mesh-based warping (1:2 grid) | 36.572 | 0.0201 | 25.01 | | |
-| Mesh-based warping (1:4 grid) | 35.524 | 0.0213 | 6.26 | | |
-| Mesh-based warping (1:8 grid) | 34.205 | 0.0232 | 1.57 | | |
-| Mesh-based warping (1:16 grid) | 33.044 | 0.0259 | 0.39 | | |
-| Mesh-based warping (depth-range adaptive grid up to 1:2) | 37.484 | 0.0189 | 29.90 | | |
-| Mesh-based warping (depth-range adaptive grid up to 1:4) | 37.483 | 0.0189 | 14.40 | | |
-| Mesh-based warping (depth-range adaptive grid up to 1:8) | 37.482 | 0.0189 | 11.28 | | |
-| Mesh-based warping (depth-range adaptive grid up to 1:16) | 37.482 | 0.0190 | 10.81 | | |
-| Mesh-based warping (collinearity adaptive grid up to 1:2) | 37.490 | 0.0189 | 28.24 | | |
-| Mesh-based warping (collinearity adaptive grid up to 1:4) | 37.489 | 0.0189 | 11.84 | | |
-| Mesh-based warping (collinearity adaptive grid up to 1:8) | 37.489 | 0.0189 | 8.57 | | |
-| Mesh-based warping (collinearity adaptive grid up to 1:16) | 37.489 | 0.0189 | 8.14 | | |
+| Mesh-based warping (1:1 grid) | 37.471 | 0.0189 | 100 | 37.334 | 0.01862 |
+| 2x2 depth splatting | 37.920 | 0.0180 | | 33.886 | 0.02125 |
+| Iterative depth (single layer) | 37.348 | 0.0184 | | 37.009 | 0.01878 |
+| Ours | 38.338 | 0.0176 | | 37.686 | 0.01819 |
+| Mesh-based warping (1:2 grid) | 36.565 | 0.0201 | 25.01 | | |
+| Mesh-based warping (1:4 grid) | 35.521 | 0.0213 | 6.26 | | |
+| Mesh-based warping (1:8 grid) | 34.204 | 0.0232 | 1.57 | | |
+| Mesh-based warping (1:16 grid) | 33.047 | 0.0259 | 0.39 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:2) | 37.475 | 0.0189 | 29.90 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:4) | 37.474 | 0.0189 | 14.40 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:8) | 37.473 | 0.0189 | 11.28 | | |
+| Mesh-based warping (depth-range adaptive grid up to 1:16) | 37.472 | 0.0190 | 10.81 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:2) | 37.481 | 0.0189 | 28.24 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:4) | 37.480 | 0.0189 | 11.84 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:8) | 37.480 | 0.0189 | 8.57 | | |
+| Mesh-based warping (collinearity adaptive grid up to 1:16) | 37.479 | 0.0189 | 8.14 | | |
 
 The rows with coarser grids were not part of the paper, which compares against the 1:1 grid.
 A coarser regular grid loses accuracy everywhere. The adaptive grids keep one-pixel cells
@@ -128,6 +128,12 @@ publication.
   whichever method produced it, so they apply to every method that uses the backward pass:
   they raised our method to 38.281 dB, 2x2 depth splatting to 37.868 dB and iterative depth
   warping to 37.333 dB. Mesh warping has no backward pass and is unchanged.
+- Pull-push ([`inpaint/pull.slang`](../assets/shaders/slang/inpaint/pull.slang),
+  [`inpaint/push.slang`](../assets/shaders/slang/inpaint/push.slang)): the levels are read at
+  integer texel indices instead of with a point sampler. At odd level extents the samples fall
+  on texel borders, which GPUs resolve differently; a border now always belongs to the texel
+  before it. This makes the results the same on every GPU and gives the values above; before
+  it the script gave 37.480, 37.868, 37.333 and 38.281 dB.
 
 The SSIM column of the script comes from the application's own metric pass and is not
 comparable with the SSIM values of the paper, which were computed from the saved images.

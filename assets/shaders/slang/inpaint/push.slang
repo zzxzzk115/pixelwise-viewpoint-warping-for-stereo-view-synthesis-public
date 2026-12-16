@@ -42,8 +42,23 @@ void __vsh_meta() {}
 
 [[vk::binding(0, 0)]] Texture2D t_Cur;  // level being refined
 [[vk::binding(1, 0)]] Texture2D t_Next; // next coarser level
-[[vk::binding(2, 0)]] SamplerState s_Point;
 [[vk::binding(3, 0)]] SamplerState s_Linear;
+
+// Index of the texel, in a level `size` texels wide, that holds the position n / d (in texels of
+// that level). A position on a texel border belongs to the texel before it. Point sampling leaves
+// the border to the implementation: NVIDIA GPUs take the texel before, Apple GPUs the texel after,
+// and at odd level extents the samples fall on borders, so the levels differed between vendors.
+int texelAt(int n, int d, int size)
+{
+    return clamp((n - 1) / d, 0, size - 1);
+}
+
+// The texel of the coarser level under the center of fine pixel p: (2 p + 1) coarse / (2 fine).
+int2 coarseTexel(int2 p, int2 fine, int2 coarse)
+{
+    return int2(texelAt((2 * p.x + 1) * coarse.x, 2 * fine.x, coarse.x),
+                texelAt((2 * p.y + 1) * coarse.y, 2 * fine.y, coarse.y));
+}
 
 struct PushConstants
 {
@@ -261,8 +276,13 @@ float4 sampleCoarse(float2 uv, float4 current, float4 next)
 [shader("fragment")]
 float4 fragmentMain(VSOutput input) : SV_Target
 {
-    const float4 current    = t_Cur.Sample(s_Point, input.uv);
-    const float4 next       = t_Next.Sample(s_Point, input.uv);
+    uint fineWidth = 0, fineHeight = 0, coarseWidth = 0, coarseHeight = 0;
+    t_Cur.GetDimensions(fineWidth, fineHeight);
+    t_Next.GetDimensions(coarseWidth, coarseHeight);
+    const int2   pixel      = int2(input.clipPos.xy);
+    const float4 current    = t_Cur.Load(int3(pixel, 0));
+    const float4 next       = t_Next.Load(int3(coarseTexel(pixel, int2(fineWidth, fineHeight),
+                                                           int2(coarseWidth, coarseHeight)), 0));
     const float4 nextLinear = current.a < 0.0 ? sampleSkyCoarse(input.uv) : sampleCoarse(input.uv, current, next);
     return refineTexel(current, next, nextLinear).color;
 }
@@ -281,7 +301,10 @@ void computeMain(uint3 tid: SV_DispatchThreadID)
         return;
     const float2 uv        = (float2(tid.xy) + 0.5) / float2(width, height);
     const float4 current    = u_Inplace[tid.xy];
-    const float4 next       = t_Next.SampleLevel(s_Point, uv, 0.0);
+    uint coarseWidth = 0, coarseHeight = 0;
+    t_Next.GetDimensions(coarseWidth, coarseHeight);
+    const float4 next       = t_Next.Load(int3(coarseTexel(int2(tid.xy), int2(width, height),
+                                                           int2(coarseWidth, coarseHeight)), 0));
     const float4 nextLinear = current.a < 0.0 ? sampleSkyCoarse(uv) : sampleCoarse(uv, current, next);
     const RefineOut r = refineTexel(current, next, nextLinear);
     if (r.wrote)

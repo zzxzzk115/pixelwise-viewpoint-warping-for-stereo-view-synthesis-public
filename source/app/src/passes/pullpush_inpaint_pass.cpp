@@ -117,10 +117,8 @@ namespace pvw
                                                        .clearValue  = vrf::fg::ClearValue::OpaqueBlack,
                                                  });
                 },
-                [this, lod, settings, pullDesc, point = shaderVar(*pullFs, "s_Point").location](
-                    const LevelData&, FrameGraphPassResources&, void* ctx) {
+                [this, lod, settings, pullDesc](const LevelData&, FrameGraphPassResources&, void* ctx) {
                     auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
-                    rc.SetSampler(point.set, point.binding, rc.samplers["nearestClamp"]);
 
                     struct PushConstants
                     {
@@ -192,11 +190,9 @@ namespace pvw
                      finestDesc,
                      extent = sizes[0],
                      cs     = *finestCs,
-                     point  = shaderVar(*finestCs, "s_Point").location,
                      linear = shaderVar(*finestCs, "s_Linear").location](
                         const LevelData&, FrameGraphPassResources&, void* ctx) {
                         auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
-                        rc.SetSampler(point.set, point.binding, rc.samplers["nearestClamp"]);
                         rc.SetSampler(linear.set, linear.binding, rc.samplers["linearClamp"]);
 
                         struct PushConstants
@@ -247,15 +243,9 @@ namespace pvw
                                                      .clearValue  = vrf::fg::ClearValue::OpaqueBlack,
                                                  });
                 },
-                [this,
-                 lod,
-                 settings,
-                 pushDesc,
-                 point = shaderVar(*pushFs, "s_Point").location,
-                 linear =
-                     shaderVar(*pushFs, "s_Linear").location](const LevelData&, FrameGraphPassResources&, void* ctx) {
+                [this, lod, settings, pushDesc, linear = shaderVar(*pushFs, "s_Linear").location](
+                    const LevelData&, FrameGraphPassResources&, void* ctx) {
                     auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
-                    rc.SetSampler(point.set, point.binding, rc.samplers["nearestClamp"]);
                     rc.SetSampler(linear.set, linear.binding, rc.samplers["linearClamp"]);
 
                     struct PushConstants

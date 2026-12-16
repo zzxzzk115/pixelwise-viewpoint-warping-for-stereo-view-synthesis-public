@@ -62,7 +62,15 @@ void __vsh_meta() {}
 #define MODE_ANY_COMPUTE_DEPTH_AWARE (USE_DEPTH_AWARE && USE_COMPUTE_WARPING)
 
 [[vk::binding(0, 0)]] Texture2D t_Point; // finer level l being coarsened
-[[vk::binding(1, 0)]] SamplerState s_Point;
+
+// Index of the texel, in a level `size` texels wide, that holds the position n / d (in texels of
+// that level). A position on a texel border belongs to the texel before it. Point sampling leaves
+// the border to the implementation: NVIDIA GPUs take the texel before, Apple GPUs the texel after,
+// and at odd level extents the samples fall on borders, so the levels differed between vendors.
+int texelAt(int n, int d, int size)
+{
+    return clamp((n - 1) / d, 0, size - 1);
+}
 
 struct PushConstants
 {
@@ -121,7 +129,9 @@ FSOutput fragmentMain(VSOutput input)
 {
     uint width = 0, height = 0;
     t_Point.GetDimensions(width, height);
-    const float2 texelSize = float2(1.0 / float(width), 1.0 / float(height));
+    const int2 inSize  = int2(width, height);
+    const int2 outSize = max(inSize / 2, int2(1));
+    const int2 pixel   = int2(input.clipPos.xy);
 
 #if USE_DEPTH_AWARE
     float maxDepth = 0.0;
@@ -137,14 +147,15 @@ FSOutput fragmentMain(VSOutput input)
     float4 colors[TOTAL_COUNT];
 
     // Point samples at half-texel offsets of the input level around the output pixel center,
-    // clamp-to-edge.
+    // clamp-to-edge. The output pixel center lies at (2 p + 1) in / (2 out) input texels, and an
+    // offset of k half texels adds k / 2; both are kept as integer fractions for texelAt.
     for (int i = 0; i < INDEX_COUNT; ++i)
     {
         for (int j = 0; j < INDEX_COUNT; ++j)
         {
-            const float2 sampleUV =
-                input.uv + float2(texelSize.x / 2.0 * getOffset(i), texelSize.y / 2.0 * getOffset(j));
-            colors[(i * INDEX_COUNT) + j] = t_Point.SampleLevel(s_Point, sampleUV, 0.0);
+            const int x = texelAt((2 * pixel.x + 1) * inSize.x + getOffset(i) * outSize.x, 2 * outSize.x, inSize.x);
+            const int y = texelAt((2 * pixel.y + 1) * inSize.y + getOffset(j) * outSize.y, 2 * outSize.y, inSize.y);
+            colors[(i * INDEX_COUNT) + j] = t_Point.Load(int3(x, y, 0));
         }
     }
 
@@ -303,6 +314,44 @@ FSOutput fragmentMain(VSOutput input)
     // coarser levels keep that classification.
     if (maxDepth == 1.0 && validCount == 0)
         res.a = -1.0;
+
+    // A footprint without a contributing color still carries a color: the mean of its samples
+    // that hold one, at any depth, or else the mean of the colors its samples without one carry
+    // up from finer levels. The push step replaces such a texel by the coarser level, so the
+    // carried color is read only at the coarsest level, which nothing refines. That level must
+    // hold a color: every hole whose footprints have none up to the top takes its color from
+    // it, and without one these holes would stay black.
+    if (validCount == 0)
+    {
+        float3 colorSum   = float3(0.0);
+        int    colorCount = 0;
+        float3 carriedSum   = float3(0.0);
+        int    carriedCount = 0;
+        for (int i = 0; i < TOTAL_COUNT; ++i)
+        {
+            const float a = colors[i].a;
+            if (a >= 0.0 && a <= 0.5)
+            {
+                colorSum += colors[i].rgb;
+                ++colorCount;
+            }
+            else if (pc.lod > 0 && (a < 0.0 || (a > 0.5 && a < 0.999)))
+            {
+                carriedSum += colors[i].rgb;
+                ++carriedCount;
+            }
+        }
+        const bool hasColor = colorCount > 0 || carriedCount > 0;
+        const float3 color = colorCount > 0 ? colorSum / float(colorCount) :
+                             (carriedCount > 0 ? carriedSum / float(carriedCount) : float3(0.0));
+#if !MODE_COMPUTE_DEPTH_AWARE_NOFILL
+        res.rgb = color;
+#endif
+        // Output extent max(w / 2, 1) x max(h / 2, 1): 1 x 1 is the coarsest level.
+        const bool noColor = res.a > 0.5 || res.a < 0.0;
+        if (hasColor && noColor && width / 2 <= 1 && height / 2 <= 1)
+            res = float4(color, encodeValidAlpha(maxDepth));
+    }
 #endif
     o.color = res;
     return o;

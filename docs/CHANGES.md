@@ -66,6 +66,25 @@ of stopping the program. The method comparison is unchanged.
 The two changes that affect the scores of the method comparison are described with its
 [expected output](MEASUREMENTS.md#expected-output).
 
+The coarsest level of the pull-push pyramid always holds a color. A pull texel takes no color
+when every color of its footprint lies in front of the farthest depth guide; the push step
+replaces such texels from the coarser level, which works down from the top, but nothing refines
+the top level itself. When it had no color, every hole whose footprints had none up to the top
+was filled with black, which showed as gray, stepped blocks after anti-aliasing. A texel without
+a contributing color now carries the mean of the colors in its footprint, and the 1 x 1 level
+keeps that color. Only views whose top level had no color change; the measurements of the
+quality table and the five evaluation viewpoints are unchanged.
+
+The pull-push pyramid is read at integer texel indices instead of with a point sampler. Each
+level halves the previous one, rounded down, so at odd extents the pull samples and the coarse
+lookups of the push fall exactly on texel borders, and GPUs resolve a border differently:
+NVIDIA GPUs take the texel before it, Apple GPUs the texel after it. On an iPhone a hole beside
+the sculpture took the yellow of the lit floor near the letters this way. A border now always
+belongs to the texel before it, so the pyramid is the same on every GPU. The quality table
+changes by up to 0.06 dB (see [MEASUREMENTS.md](MEASUREMENTS.md)); the four 1600 x 1600
+viewpoints change by less than 0.01 dB. The version of the paper (tag `tvcg-2026`) keeps the
+point sampler, so on GPUs other than NVIDIA its pull-push can differ in single views.
+
 ## Differences from the paper and known limitations
 
 Metrics computed by the application. The quality values that the application logs are not the
@@ -78,7 +97,10 @@ Hole encoding. A hole stores its depth guide in the alpha channel, where values 
 a valid pixel. A hole whose guide depth is 0.5 or less, that is, next to geometry within about
 twice the near-plane distance, is therefore treated as valid and stays black. The warped image
 is a 16-bit floating-point texture, so guide depths are quantized to about 5e-4; beyond roughly
-2 m this is coarser than the depth tolerance of the first pull-push level.
+2 m this is coarser than the depth tolerance of the first pull-push level. Far from the camera a
+guide can therefore test as farther than the colors of the same surface; with the change above
+this no longer leaves black regions, but such a hole can be filled with the color of a coarse
+level.
 
 Virtual reality. While a scene is loading the application submits no frames to an active OpenXR
 session, so changing the scene inside a session stalls the headset until the scene is ready. The
