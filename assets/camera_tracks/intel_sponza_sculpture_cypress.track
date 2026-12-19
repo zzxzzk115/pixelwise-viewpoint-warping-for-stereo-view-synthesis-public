@@ -1,0 +1,10 @@
+# The sculpture with the cypress behind it (--scene-profile intel-sponza-tree). The start pose and
+# the look-at target are those of intel_sponza_flicker_study.track; the eye moves 1 m to the right
+# and back, so the cypress enters the view and passes behind the sculpture's head.
+# At 60 fps: 1 s hold, 3 s outward, 3 s return, 1 s hold (480 frames).
+# Format: px py pz  tx ty tz  frames [easing]  (eye position, look-at target, segment length)
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533     0
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533    60 linear
+7.3421633 1.5138000 0.0938708    5.1890707 1.1964844 -0.4194533   180 sine
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533   180 sine
+6.6958000 1.5138000 0.8569000    5.1890707 1.1964844 -0.4194533    60 linear
