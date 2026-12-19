@@ -49,6 +49,7 @@ namespace pvw
         context.benchmarkAtomics       = m_Options.benchmarkAtomics;
         context.cameraTrack            = m_Options.cameraTrack;
         context.flickerCsv             = m_Options.flickerCsv;
+        context.metricsCsv             = m_Options.metricsCsv;
         context.holeMask               = m_Options.holeMask;
         context.renderExtentProfile    = kHeadsetProfiles[m_ResolutionProfile].perEye;
         context.sceneProfile           = m_Options.sceneProfile;

@@ -75,6 +75,8 @@ namespace pvw
         std::string cameraTrack;
         // Per-frame flicker CSV path (debug mode); empty = off.
         std::string flickerCsv;
+        // Per-frame image quality CSV path (debug mode); empty = off.
+        std::string metricsCsv;
         // Hole mask BMP for the hole-region metrics (debug mode); empty = the method's own mask.
         std::string holeMask;
     };

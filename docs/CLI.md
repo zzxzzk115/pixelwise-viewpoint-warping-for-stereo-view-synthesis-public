@@ -48,7 +48,8 @@ Frequently used options (`xmake run pvw --help` lists all of them):
 | `--debug-view forward \| filled \| corrected \| warp \| warp-holes \| pullpush` | Show an intermediate result |
 | `--dump-intermediates <prefix>` | With `--max-frames`: also write the error map and every intermediate result to `<prefix><name>.bmp` |
 | `--max-frames <n>`, `--dump-frame <file.bmp>`, `--dump-view <panel>` | Run a fixed number of frames and save an image |
-| `--hole-mask <file.bmp>` | Score the hole region over this mask instead of the method's own holes |
+| `--camera-track <file>`, `--metrics-csv <file>`, `--flicker-csv <file>` | Play a camera track; score every frame, or the frame-to-frame flicker, and write the scores to a CSV file |
+| `--hole-mask <file.bmp>` | Score the hole region over this mask instead of the method's own holes; with `--metrics-csv`, a run of `#` in the path is the frame index, for one mask per frame |
 | `--batch <file>` | Run each line of the file as one run with these further arguments, in one process that loads the scene once; a line `union <out.bmp> <in.bmp>...` writes the union of hole masks |
 | `--headless` | No window and no UI; the frames are rendered offscreen (needs `--render-width` and `--render-height`) |
 

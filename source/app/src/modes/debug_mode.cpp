@@ -130,9 +130,27 @@ namespace pvw
                 else
                     vrf::LogError("flicker csv: cannot write {}", context.flickerCsv);
             }
+            if (!context.metricsCsv.empty())
+            {
+                m_MetricsCsv.open(context.metricsCsv, std::ios::trunc);
+                if (m_MetricsCsv)
+                {
+                    m_MetricsCsv << "frame,psnr,ssim,flip,rmse,hole_px,hole_psnr,hole_ssim,hole_flip,hole_rmse\n";
+                    vrf::LogWarning("metrics csv: the per-frame readback stalls the GPU every frame; "
+                                    "the timings of this run are not representative");
+                }
+                else
+                    vrf::LogError("metrics csv: cannot write {}", context.metricsCsv);
+            }
             if (!context.holeMask.empty())
             {
-                if (const std::string failure = loadSharedMask(context.device, context.holeMask); !failure.empty())
+                // A run of '#' in the path stands for the frame index, zero-padded to the run's
+                // length: the mask of each frame is then loaded before the frame is rendered.
+                if (context.holeMask.find('#') != std::string::npos)
+                    m_HoleMaskPattern = context.holeMask;
+                const std::string first =
+                    m_HoleMaskPattern.empty() ? context.holeMask : maskPathFor(m_HoleMaskPattern, 0);
+                if (const std::string failure = loadSharedMask(context.device, first); !failure.empty())
                 {
                     if (context.actions)
                         context.actions->fatal(failure);
@@ -181,9 +199,13 @@ namespace pvw
             m_HoleMaskView.reset(context);
             m_HasHoleMaskView = false;
             m_SharedMask.reset();
+            m_HoleMaskPattern.clear();
+            m_LoadedMaskFrame = 0;
             if (m_FlickerCsv.is_open())
                 m_FlickerCsv.close();
             m_FlickerPrev = {};
+            if (m_MetricsCsv.is_open())
+                m_MetricsCsv.close();
             m_Metrics.reset();
             m_MetricState     = MetricState::Idle;
             m_MetricWait      = 0;
@@ -269,6 +291,43 @@ namespace pvw
                     }
                     m_FlickerPrev = raw;
                 }
+            }
+
+            // Per-frame scores: every frame is scored, and the scores are read back on the next
+            // update after waiting for the GPU. The frame column is the index of the scored frame,
+            // as in the flicker CSV and --dump-sequence.
+            if (m_MetricsCsv.is_open())
+            {
+                if (m_MetricState == MetricState::Waiting)
+                {
+                    context.device.WaitIdle();
+                    m_Live.metrics        = m_Metrics->read();
+                    m_Live.framesAgo      = 0;
+                    const ImageMetrics& m = m_Live.metrics;
+                    if (m.valid)
+                    {
+                        m_MetricsCsv << m_MetricFrame << ',' << m.psnr.frame << ',' << m.ssim.frame << ','
+                                     << m.flip.frame << ',' << m.rmse.frame << ',' << m.holePixels << ',' << m.psnr.hole
+                                     << ',' << m.ssim.hole << ',' << m.flip.hole << ',' << m.rmse.hole << '\n';
+                    }
+                }
+                // A per-frame mask is replaced only once the GPU is idle, as the frame that
+                // used the previous one may still be in flight otherwise.
+                if (!m_HoleMaskPattern.empty() && m_LoadedMaskFrame != m_FrameIndex)
+                {
+                    context.device.WaitIdle();
+                    const std::string path = maskPathFor(m_HoleMaskPattern, m_FrameIndex);
+                    if (const std::string failure = loadSharedMask(context.device, path, /*quiet*/ true);
+                        !failure.empty())
+                    {
+                        if (context.actions)
+                            context.actions->fatal(failure);
+                        return;
+                    }
+                    m_LoadedMaskFrame = m_FrameIndex;
+                }
+                m_MetricState = MetricState::Record; // consumed by the next onRenderDesktop
+                return;
             }
 
             if (m_MetricState == MetricState::Waiting)
@@ -602,6 +661,7 @@ namespace pvw
                     }
                     m_MetricState = MetricState::Waiting;
                     m_MetricWait  = 0;
+                    m_MetricFrame = m_FrameIndex - 1;
                 }
             }
             else if (m_MetricState == MetricState::Record)
@@ -838,8 +898,23 @@ namespace pvw
         std::shared_ptr<LtcLut> m_SharedMask;
         bool                    m_MaskMismatchLogged {false};
 
+        // --hole-mask with a run of '#': the per-frame mask path, and the frame whose mask is loaded.
+        std::string m_HoleMaskPattern;
+        uint32_t    m_LoadedMaskFrame {0};
+
+        [[nodiscard]] static std::string maskPathFor(std::string pattern, const uint32_t frame)
+        {
+            const size_t begin  = pattern.find('#');
+            const size_t end    = pattern.find_first_not_of('#', begin);
+            const size_t width  = (end == std::string::npos ? pattern.size() : end) - begin;
+            std::string  digits = std::to_string(frame);
+            if (digits.size() < width)
+                digits.insert(0, width - digits.size(), '0');
+            return pattern.replace(begin, width, digits);
+        }
+
         // Loads the --hole-mask BMP. Returns the failure reason, empty on success.
-        std::string loadSharedMask(vrf::RenderDevice& device, const std::string& path)
+        std::string loadSharedMask(vrf::RenderDevice& device, const std::string& path, const bool quiet = false)
         {
             uint32_t             width = 0, height = 0;
             std::vector<uint8_t> rgba;
@@ -874,7 +949,8 @@ namespace pvw
                   .usage        = VriTextureUsage_ShaderResource},
                 {VriAccess_ShaderResourceRead, VriLayout_ShaderResource, VriPipelineStage_FragmentShader});
             m_MaskMismatchLogged = false;
-            vrf::LogInfo("hole mask: {} ({}x{}, {} hole px)", path, width, height, holes);
+            if (!quiet)
+                vrf::LogInfo("hole mask: {} ({}x{}, {} hole px)", path, width, height, holes);
             return {};
         }
 
@@ -884,9 +960,12 @@ namespace pvw
         // totals between consecutive frames. Requires a WaitIdle per frame.
         std::ofstream           m_FlickerCsv;
         MetricsPass::FlickerRaw m_FlickerPrev;
-        bool                    m_ShowCenter {false};
-        bool                    m_ShowDebug {false};
-        bool                    m_WarnedProjectionAspect {false}; // aspect warning, logged once
+        // --metrics-csv: per-frame scores; m_MetricFrame is the index of the frame last scored.
+        std::ofstream m_MetricsCsv;
+        uint32_t      m_MetricFrame {0};
+        bool          m_ShowCenter {false};
+        bool          m_ShowDebug {false};
+        bool          m_WarnedProjectionAspect {false}; // aspect warning, logged once
         // Crop of the center panel, set in the center-warping branch of onRenderDesktop.
         glm::vec4   m_CenterCrop {0.0f, 0.0f, 1.0f, 1.0f};
         std::string m_DebugLabel {"Intermediate"};

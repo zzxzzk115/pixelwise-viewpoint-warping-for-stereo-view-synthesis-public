@@ -62,17 +62,33 @@ namespace pvw
         const int32_t  h           = static_cast<int32_t>(get32(22));
         const uint32_t bpp         = uint32_t {header[28]} | (uint32_t {header[29]} << 8);
         const uint32_t compression = get32(30);
-        // BI_RGB, or BI_BITFIELDS with the standard masks of a 32-bit image.
-        if (!read || header[0] != 'B' || header[1] != 'M' || w <= 0 || h == 0 || (bpp != 24 && bpp != 32) ||
-            (compression != 0 && !(compression == 3 && bpp == 32)))
+        // BI_RGB, or BI_BITFIELDS with the standard masks of a 32-bit image. 1- and 8-bit
+        // images carry a palette, which keeps a sequence of hole masks small.
+        const bool paletted = bpp == 1 || bpp == 8;
+        if (!read || header[0] != 'B' || header[1] != 'M' || w <= 0 || h == 0 ||
+            (bpp != 24 && bpp != 32 && !paletted) || (compression != 0 && !(compression == 3 && bpp == 32)))
         {
             std::fclose(file);
-            return vrf::MakeError("texture_io: " + path + " is not an uncompressed 24- or 32-bit BMP");
+            return vrf::MakeError("texture_io: " + path + " is not an uncompressed 1-, 8-, 24- or 32-bit BMP");
         }
-        width                        = static_cast<uint32_t>(w);
-        height                       = static_cast<uint32_t>(h < 0 ? -h : h);
+        width  = static_cast<uint32_t>(w);
+        height = static_cast<uint32_t>(h < 0 ? -h : h);
+        // The palette follows the info header: BGRX entries, as many as biClrUsed says, or 2^bpp.
+        std::vector<uint8_t> palette;
+        if (paletted)
+        {
+            const uint32_t used    = get32(46);
+            const uint32_t entries = used != 0 && used <= (1u << bpp) ? used : (1u << bpp);
+            palette.assign(size_t {1u << bpp} * 4, 0);
+            std::fseek(file, static_cast<long>(14 + get32(14)), SEEK_SET);
+            if (std::fread(palette.data(), 4, entries, file) != entries)
+            {
+                std::fclose(file);
+                return vrf::MakeError("texture_io: " + path + " has a truncated palette");
+            }
+        }
+        const uint32_t       rowSize = (width * bpp + 31u) / 32u * 4u;
         const uint32_t       bytes   = bpp / 8;
-        const uint32_t       rowSize = (width * bytes + 3u) & ~3u;
         std::vector<uint8_t> row(rowSize);
         rgba.assign(size_t {width} * height * 4, 0);
         std::fseek(file, static_cast<long>(offset), SEEK_SET);
@@ -88,6 +104,16 @@ namespace pvw
             uint8_t*       out = rgba.data() + size_t {y} * width * 4;
             for (uint32_t x = 0; x < width; ++x)
             {
+                if (paletted)
+                {
+                    const uint32_t index = bpp == 8 ? row[x] : (row[x >> 3] >> (7 - (x & 7))) & 1u;
+                    const uint8_t* entry = palette.data() + size_t {index} * 4;
+                    out[x * 4 + 0]       = entry[2];
+                    out[x * 4 + 1]       = entry[1];
+                    out[x * 4 + 2]       = entry[0];
+                    out[x * 4 + 3]       = 255;
+                    continue;
+                }
                 const uint8_t* in = row.data() + size_t {x} * bytes;
                 out[x * 4 + 0]    = in[2];
                 out[x * 4 + 1]    = in[1];

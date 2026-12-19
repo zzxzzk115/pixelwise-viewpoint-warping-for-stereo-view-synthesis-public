@@ -440,8 +440,10 @@ namespace pvw
                 .default_value(std::string {})
                 .help("debug mode: score the hole-region metrics on this mask instead of the method's "
                       "own: a BMP of the render size whose red channel is above 127 at a hole, as "
-                      "written by --dump-intermediates (hole_mask.bmp). Lets several methods be scored "
-                      "on one shared mask");
+                      "written by --dump-intermediates (hole_mask.bmp); 1- and 8-bit BMPs are read as well. Lets "
+                      "several methods be scored on one shared mask. With --metrics-csv, a run of # in "
+                      "the path stands for the frame index (mask_####.bmp), and each frame is scored "
+                      "on its own mask");
             program.add_argument("--flicker-csv")
                 .default_value(std::string {})
                 .help("debug mode: write per-frame flicker, over the frame and over the hole region, "
@@ -449,6 +451,13 @@ namespace pvw
                       "that the directly rendered view does not show. "
                       "Implies --live-metrics and renders the target view directly every frame; "
                       "the per-frame readback makes the frame times unusable");
+            program.add_argument("--metrics-csv")
+                .default_value(std::string {})
+                .help("debug mode: score every frame and write PSNR, SSIM, FLIP and RMSE, over the "
+                      "frame and over the hole region, to this CSV file, one line per frame. With "
+                      "--camera-track this gives the scores along the track. Implies --live-metrics "
+                      "and renders the target view directly every frame; the per-frame readback "
+                      "makes the frame times unusable");
             program.add_argument("--debug-view")
                 .default_value(std::string {"none"})
                 .help("intermediate result panel: none | forward | filled | corrected | warp | warp-holes | pullpush");
@@ -508,6 +517,7 @@ namespace pvw
             s.benchmarkAtomics       = program.get<bool>("--benchmark-atomics");
             s.cameraTrack            = program.get<std::string>("--camera-track");
             s.flickerCsv             = program.get<std::string>("--flicker-csv");
+            s.metricsCsv             = program.get<std::string>("--metrics-csv");
             s.holeMask               = program.get<std::string>("--hole-mask");
         }
 
@@ -747,7 +757,8 @@ namespace pvw
                 r.debug.centerLeftEye = eye == "left";
             }
             r.debug.liveMetrics = program.get<bool>("--live-metrics") ||
-                                  !program.get<std::string>("--flicker-csv").empty() || r.debug.errorMapView;
+                                  !program.get<std::string>("--flicker-csv").empty() ||
+                                  !program.get<std::string>("--metrics-csv").empty() || r.debug.errorMapView;
             // The command-line flag also enables logging of each measurement.
             r.debug.liveMetricsLog      = r.debug.liveMetrics;
             r.debug.liveMetricsInterval = std::max(program.get<uint32_t>("--live-metrics-interval"), 5u);

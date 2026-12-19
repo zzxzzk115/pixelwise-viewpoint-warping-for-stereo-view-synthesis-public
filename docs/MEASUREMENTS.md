@@ -23,6 +23,33 @@ xmake run pvw --mode benchmark --sim --benchmark-run --headset-profile pimax-cry
   --camera-track assets/camera_tracks/intel_sponza_hall.track --benchmark-output timings.csv
 ```
 
+## Scores along a camera track
+
+`--metrics-csv <file>` scores every frame instead of sampling on an interval and writes one line
+per frame: PSNR, SSIM, FLIP and RMSE over the frame and over the method's own holes, and the
+number of hole pixels. With `--camera-track` the scores follow the track, frame by frame, and
+their mean is the score of the sequence:
+
+```bash
+xmake run pvw --sim --headless --render-width 3234 --render-height 3826 --camera-fov 70 \
+  --warp-mode left-to-right --wider-reference 0.35 --max-frames 602 \
+  --camera-track assets/camera_tracks/intel_sponza_hall.track --metrics-csv scores.csv
+```
+
+The frame column is the index of the scored frame, counted from 0; `--dump-sequence 1` numbers
+the frames it writes from 1. Each frame waits for the GPU, so the frame times of such a run are
+not representative. The hole scores of this file are taken on each method's own holes, unless
+`--hole-mask` gives a mask.
+
+To score the methods on a shared hole region along a track, as the method comparison below does
+for one view, give `--hole-mask` a path with a run of `#`, such as `union/u_####.bmp`: the run
+stands for the frame index of the CSV, zero-padded to its length, and each frame is scored on its
+own mask. The masks can be written by a run per method with `--error-map --metrics-csv <file>
+--dump-view "Hole mask" --dump-frame <prefix>.bmp --dump-sequence 1`, which writes the method's
+hole mask of every frame (numbered from 1, so file *n* is frame *n* - 1); their union per frame
+is the shared region. 1- and 8-bit BMPs are read, so a sequence of masks can be stored at one bit
+per pixel.
+
 ## Temporal consistency
 
 `--flicker-csv <file>` records the frame-to-frame change of the image
