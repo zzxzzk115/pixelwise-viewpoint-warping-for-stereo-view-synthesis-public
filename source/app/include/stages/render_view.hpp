@@ -35,5 +35,8 @@ namespace pvw
         FrameGraphResource unfilledDepth {-1};
         FrameGraphResource warped {-1};    // warp output before inpainting
         FrameGraphResource inpainted {-1}; // inpainting result
+        // Updates the forward pass issued per target pixel. Filled only while that intermediate
+        // view is shown.
+        FrameGraphResource writeCount {-1};
     };
 } // namespace pvw

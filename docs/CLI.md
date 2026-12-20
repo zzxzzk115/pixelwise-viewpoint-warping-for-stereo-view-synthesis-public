@@ -46,6 +46,7 @@ Frequently used options (`xmake run pvw --help` lists all of them):
 | `--scene-profile`, `--scene`, `--camera-pos`, `--camera-yaw`, `--camera-pitch` | Scene and viewpoint |
 | `--render-width`, `--render-height` | Per-eye resolution |
 | `--debug-view forward \| filled \| corrected \| warp \| warp-holes \| pullpush` | Show an intermediate result |
+| `--debug-view write-count` | Compute warping: show the depth updates (atomic minimums) the forward pass issued to each target pixel; `--dump-view "Write count"` saves the counts (see [MEASUREMENTS.md](MEASUREMENTS.md#write-counts)) |
 | `--dump-intermediates <prefix>` | With `--max-frames`: also write the error map and every intermediate result to `<prefix><name>.bmp` |
 | `--max-frames <n>`, `--dump-frame <file.bmp>`, `--dump-view <panel>` | Run a fixed number of frames and save an image |
 | `--hole-mask <file.bmp>` | Score the hole region over this mask instead of the method's own holes |

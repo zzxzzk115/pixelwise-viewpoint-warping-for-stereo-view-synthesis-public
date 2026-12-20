@@ -23,6 +23,27 @@ xmake run pvw --mode benchmark --sim --benchmark-run --headset-profile pimax-cry
   --camera-track assets/camera_tracks/intel_sponza_hall.track --benchmark-output timings.csv
 ```
 
+## Write counts
+
+`--debug-view write-count` counts the depth updates (atomic minimums, Eq. 1) that the forward
+pass issues to each target pixel in the current frame, as the write-count captures of
+supplementary Sec. 5 do. Our method issues one update per source pixel that lands in the
+target image; the 2x2 depth splatting baseline (`--splat-kernel corner2x2`) issues up to four.
+`--dump-view "Write count"` saves the counts as a grayscale BMP whose channels hold the count,
+clamped to 255; a pixel with count 0 received no update and is a hole of the forward pass. For
+the Sculpture viewpoint of the method comparison below:
+
+```bash
+xmake run pvw --sim --headless --scene-profile intel-sponza-tree --area-light-profile none \
+  --render-width 3234 --render-height 3826 --camera-fov 70 --warp-offset 0.065 --no-ssr \
+  --warp-mode left-to-right --wider-reference 0.35 --warp-method compute --max-frames 32 \
+  --debug-view write-count --dump-view "Write count" --dump-frame ours_write_count.bmp
+```
+
+Adding `--splat-kernel corner2x2` gives the counts of 2x2 depth splatting. The counter is a
+separate variant of the forward shader, used only while this view is selected, so it does not
+change the result and is not part of any timing.
+
 ## Temporal consistency
 
 `--flicker-csv <file>` records the frame-to-frame change of the image

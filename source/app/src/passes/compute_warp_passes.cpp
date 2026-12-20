@@ -5,6 +5,7 @@
 //   ComputeWarpBackwardPass  backward colour reconstruction with outlier correction
 //                            (Sec. IV-C and IV-D, Alg. 3)
 //   HoleMaskSnapshotPass     decodes the payload into a hole mask and a depth image
+//   WriteCountSnapshotPass   copies the write counts of the forward pass into an image
 //
 // The passes communicate through the payload buffer: one uint32 per target pixel in row-major
 // order, bit 31 the hole flag, bits 0-30 the normalized depth (0 near plane, 1 far plane). The
@@ -91,25 +92,89 @@ namespace pvw
             });
     }
 
+    vrf::fg::PassPipeline WriteCountSnapshotPass::createPipeline(const PipelineDesc&) const
+    {
+        auto shader = m_Shaders.resolve("warp/write_count_snapshot", vrf::ShaderStage::Compute);
+        if (!shader)
+        {
+            vrf::LogError("WriteCountSnapshotPass: {}", shader.error().message);
+            return {};
+        }
+        auto layout = buildLayoutFromReflection(
+            m_Device, "WriteCountSnapshot", {&*shader}, VriShaderStage_Compute, sizeof(glm::ivec2));
+        return makeComputePipeline(m_Device, *shader, std::move(layout));
+    }
+
+    // Reads the count buffer of the forward pass and writes WarpWriteCount (RGBA8_UNORM, the
+    // count clamped to 255 in every color channel). Push constants: target size.
+    FrameGraphResource
+    WriteCountSnapshotPass::addPass(FrameGraph& fg, const FrameGraphResource writeCount, const vrf::Extent2D extent)
+    {
+        const auto cs = m_Shaders.resolve("warp/write_count_snapshot", vrf::ShaderStage::Compute);
+        if (!cs)
+        {
+            vrf::LogError("WriteCountSnapshotPass: {}", cs.error().message);
+            return -1;
+        }
+
+        struct Data
+        {
+            FrameGraphResource image {-1};
+        };
+        return addProfiledPass<Data>(
+                   fg,
+                   "WriteCountSnapshotPass",
+                   [&](FrameGraph::Builder& builder, Data& data) {
+                       builder.read(writeCount, shaderVar(*cs, "s_WriteCount"));
+                       data.image = builder.create<vrf::fg::FrameGraphTexture>(
+                           "WarpWriteCount",
+                           {.extent = extent,
+                            .format = VriFormat_RGBA8_UNORM,
+                            .usage  = VriTextureUsage_ShaderResourceStorage | VriTextureUsage_ShaderResource});
+                       data.image = builder.write(data.image,
+                                                  vrf::fg::ImageWrite {
+                                                      .binding     = shaderVar(*cs, "t_Count"),
+                                                      .imageAspect = vrf::fg::ImageAspect::Color,
+                                                  });
+                   },
+                   [this, extent, cs = *cs](const Data&, FrameGraphPassResources&, void* ctx) {
+                       auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
+
+                       const auto& pipeline = getPipeline(PipelineDesc {});
+                       if (!pipeline)
+                           return;
+                       rc.BindPipeline(pipeline);
+
+                       const glm::ivec2 texSize {extent.width, extent.height};
+                       rc.device.Core().CmdSetConstants(rc.cmd, 0, &texSize, sizeof(texSize));
+
+                       const VriDispatchDesc dispatch = coverDispatch(cs, extent);
+                       rc.device.Core().CmdDispatch(rc.cmd, &dispatch);
+                   })
+            .image;
+    }
+
     // Forward depth projection (Sec. IV-A, supplementary Alg. 1).
     //
     // Reads the source depth and creates the payload buffer for the target extent. The dispatch
     // covers the source extent: each thread projects one source pixel and writes its depth with an
     // atomic minimum, which keeps the nearest surface per target pixel. Push constants: target size
-    // and splat kernel (0 = one pixel, 1 = 2x2 depth splatting baseline).
+    // and splat kernel (0 = one pixel, 1 = 2x2 depth splatting baseline). With writeCount the
+    // WRITE_COUNT variant also counts the updates issued to each target pixel in a second buffer.
     ForwardWarpData ComputeWarpForwardPass::addPass(FrameGraph&              fg,
                                                     FrameGraphBlackboard&    blackboard,
                                                     const FrameGraphResource depth,
                                                     const vrf::Extent2D      warpedExtent,
                                                     const AtomicVariant      atomicVariant,
-                                                    const SplatKernel        splatKernel)
+                                                    const SplatKernel        splatKernel,
+                                                    const bool               writeCount)
     {
         const auto depthExtent = fg.getDescriptor<vrf::fg::FrameGraphTexture>(depth).extent;
         const auto numPixels   = warpedExtent.width * warpedExtent.height;
 
         const auto warpBlock = blackboard.get<WarpUniformData>().warpMatrixBlock;
 
-        const PipelineDesc desc {atomicVariant};
+        const PipelineDesc desc {atomicVariant, writeCount};
         const auto         cs = resolveShader(desc);
         if (!cs)
         {
@@ -137,24 +202,37 @@ namespace pvw
                                                                   .capacity = numPixels,
                                                               });
                 data.holeDepthPayload = builder.write(data.holeDepthPayload, shaderVar(*cs, "s_Payload"));
+                if (writeCount)
+                {
+                    data.writeCount =
+                        builder.create<vrf::fg::FrameGraphBuffer>("WarpWriteCountBuffer",
+                                                                  {
+                                                                      .type     = vrf::fg::BufferType::StorageBuffer,
+                                                                      .stride   = sizeof(uint32_t),
+                                                                      .capacity = numPixels,
+                                                                  });
+                    data.writeCount = builder.write(data.writeCount, shaderVar(*cs, "s_WriteCount"));
+                }
             },
-            [this, depthExtent, warpedExtent, atomicVariant, splatKernel, cs = *cs](
+            [this, desc, depthExtent, warpedExtent, splatKernel, cs = *cs](
                 const ForwardWarpData& data, FrameGraphPassResources& resources, void* ctx) {
                 auto& rc = *static_cast<vrf::fg::RenderContext*>(ctx);
 
                 // Every entry starts as a hole at depth 1 (0xFFFFFFFF). Any valid payload compares
-                // smaller.
-                const auto clearPayload = [&](const FrameGraphResource handle) {
-                    auto* payload = resources.get<vrf::fg::FrameGraphBuffer>(handle).buffer;
-                    rc.TransitionBuffer(*payload, {VriAccess_CopyDestinationWrite, VriPipelineStage_Transfer});
-                    rc.device.Core().CmdClearStorageBuffer(rc.cmd, payload->Handle(), 0, 0, 0xFFFFFFFFu);
-                    rc.TransitionBuffer(*payload,
+                // smaller. The write counts start at 0.
+                const auto clearBuffer = [&](const FrameGraphResource handle, const uint32_t value) {
+                    auto* buffer = resources.get<vrf::fg::FrameGraphBuffer>(handle).buffer;
+                    rc.TransitionBuffer(*buffer, {VriAccess_CopyDestinationWrite, VriPipelineStage_Transfer});
+                    rc.device.Core().CmdClearStorageBuffer(rc.cmd, buffer->Handle(), 0, 0, value);
+                    rc.TransitionBuffer(*buffer,
                                         {VriAccess_ShaderResourceStorageRead | VriAccess_ShaderResourceStorageWrite,
                                          VriPipelineStage_ComputeShader});
                 };
-                clearPayload(data.holeDepthPayload);
+                clearBuffer(data.holeDepthPayload, 0xFFFFFFFFu);
+                if (desc.writeCount)
+                    clearBuffer(data.writeCount, 0u);
 
-                const auto& pipeline = getPipeline(PipelineDesc {atomicVariant});
+                const auto& pipeline = getPipeline(desc);
                 if (!pipeline)
                 {
                     return;
@@ -174,12 +252,13 @@ namespace pvw
 
     // ATOMIC_PLAIN_STORE replaces the atomic minimum with a plain store. The variant does not
     // resolve visibility; the atomic-cost benchmark (--benchmark-atomics) uses it to time the
-    // atomic instruction.
+    // atomic instruction. WRITE_COUNT adds the per-pixel write counter of the "Write count" view.
     vrf::Expected<vrf::ResolvedShader> ComputeWarpForwardPass::resolveShader(const PipelineDesc& desc) const
     {
         return m_Shaders.resolve("warp/warp_forward",
                                  vrf::ShaderStage::Compute,
-                                 {{"ATOMIC_PLAIN_STORE", desc.atomicVariant == AtomicVariant::Store ? 1u : 0u}});
+                                 {{"ATOMIC_PLAIN_STORE", desc.atomicVariant == AtomicVariant::Store ? 1u : 0u},
+                                  {"WRITE_COUNT", desc.writeCount ? 1u : 0u}});
     }
 
     vrf::fg::PassPipeline ComputeWarpForwardPass::createPipeline(const PipelineDesc& desc) const
