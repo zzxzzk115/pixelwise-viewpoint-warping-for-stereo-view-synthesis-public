@@ -85,6 +85,21 @@ changes by up to 0.06 dB (see [MEASUREMENTS.md](MEASUREMENTS.md)); the four 1600
 viewpoints change by less than 0.01 dB. The version of the paper (tag `tvcg-2026`) keeps the
 point sampler, so on GPUs other than NVIDIA its pull-push can differ in single views.
 
+The depth guide of a hole is checked against the source view. Scanline filling takes the guide
+from the valid pixel on the far side of the hole; where that pixel belongs to a surface that
+ends at the hole, the guide is wrong, and the column search, which looks only up and down,
+adopted the nearest farther guide it found. Next to the head of the sculpture of the camera
+track `intel_sponza_sculpture_cypress.track` this spread the pale scalp, or blocks of the
+column guide, over the curtain behind the head. The backward pass now projects a contradicted
+guide into the source: a candidate from the column search or from the valid pixels that end
+the hole in the four directions is taken only if the source shows its surface there, or, when
+an occluder hides it, shows that surface again just past the occluder's edge. At the viewpoint
+of the quality table our method gains 0.08 dB (38.338 to 38.416 dB), 2x2 depth splatting
+0.05 dB and iterative depth warping 0.19 dB; mesh warping is unchanged. Over the five
+viewpoints, with and without center warping, no score drops by more than 0.011 dB, and over
+the two camera tracks the mean PSNR of every method rises by 0.1 to 0.45 dB. The backward pass
+is not slower.
+
 ## Differences from the paper and known limitations
 
 Metrics computed by the application. The quality values that the application logs are not the
@@ -111,6 +126,12 @@ corruption a few frames into the session; the same configuration did not fail ag
 further runs, nor in 10 runs on the desktop rig, and the cause is not known. On macOS the build
 binds its Metal device to OpenXR (vrf v0.1.6, `XR_KHR_metal_enable`); the macOS package has been
 tested on an Apple silicon MacBook Pro, with the Meta XR Simulator and with `--sim`.
+
+Large disocclusions. A hole is filled only from what the source view shows. Where the source
+hides a surface over a large region, as the sculpture's head hides the middle of a curtain and
+a window from the left eye during the camera track `intel_sponza_sculpture_cypress.track`, the
+hole takes the depth of the right surface but pull-push inpainting can only blur the colors
+around it into the region.
 
 Closing the window while the textures are being compressed on the first run takes effect only
 when the current model is finished.

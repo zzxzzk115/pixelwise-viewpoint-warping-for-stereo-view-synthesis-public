@@ -137,9 +137,9 @@ Expected output of the script without arguments, measured on an NVIDIA RTX 4090 
 | Method | PSNR (dB) | FLIP | Grid cells (%) | Paper PSNR (dB) | Paper FLIP |
 | --- | --- | --- | --- | --- | --- |
 | Mesh-based warping (1:1 grid) | 37.471 | 0.0189 | 100 | 37.334 | 0.01862 |
-| 2x2 depth splatting | 37.920 | 0.0180 | | 33.886 | 0.02125 |
-| Iterative depth (single layer) | 37.348 | 0.0184 | | 37.009 | 0.01878 |
-| Ours | 38.338 | 0.0176 | | 37.686 | 0.01819 |
+| 2x2 depth splatting | 37.972 | 0.0179 | | 33.886 | 0.02125 |
+| Iterative depth (single layer) | 37.536 | 0.0183 | | 37.009 | 0.01878 |
+| Ours | 38.416 | 0.0176 | | 37.686 | 0.01819 |
 | Mesh-based warping (1:2 grid) | 36.565 | 0.0201 | 25.01 | | |
 | Mesh-based warping (1:4 grid) | 35.521 | 0.0213 | 6.26 | | |
 | Mesh-based warping (1:8 grid) | 34.204 | 0.0232 | 1.57 | | |
@@ -161,7 +161,7 @@ slant and draws fewer cells than the depth-range criterion here; at the viewpoin
 `bistro-balcony-near`, close to slanted surfaces, it draws 4.99% of the cells of the 1:1 grid
 at the largest cell size, against 20.41%.
 
-The difference from the published values comes mostly from two changes made after
+The difference from the published values comes mostly from the changes made after
 publication.
 
 - Inpainting, all methods: when a hole pixel is filled from the coarser level, coarse texels
@@ -180,8 +180,12 @@ publication.
   [`inpaint/push.slang`](../assets/shaders/slang/inpaint/push.slang)): the levels are read at
   integer texel indices instead of with a point sampler. At odd level extents the samples fall
   on texel borders, which GPUs resolve differently; a border now always belongs to the texel
-  before it. This makes the results the same on every GPU and gives the values above; before
-  it the script gave 37.480, 37.868, 37.333 and 38.281 dB.
+  before it. This makes the results the same on every GPU; before it the script gave 37.480,
+  37.868, 37.333 and 38.281 dB, after it 37.471, 37.920, 37.348 and 38.338 dB.
+- Backward pass: a depth guide that the source view contradicts is replaced by a farther one
+  that the source supports (`consistentGuide`), searched in the four directions instead of along
+  the column only (see [CHANGES.md](CHANGES.md)). This gives the values above; mesh warping is
+  unchanged.
 
 The SSIM column of the script comes from the application's own metric pass and is not
 comparable with the SSIM values of the paper, which were computed from the saved images.

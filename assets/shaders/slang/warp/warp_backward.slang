@@ -158,6 +158,149 @@ uint columnGuide(int2 coords, int2 size, uint payload)
     return result;
 }
 
+// The row search reaches this many times as far as the column search: a disocclusion is as wide
+// as the parallax between its surfaces, and is usually wider than it is tall.
+static const int kRowSearchScale = 4;
+
+// Where a point of the target pixel at a given depth lands in the source: its texel and its
+// depth there. False when the homogeneous division fails or the texel is outside the source.
+bool projectToSource(int2 coords, int2 warpedTexSize, int2 texSize, float depth01,
+                     out int2 sourceCoord, out float sourceZ)
+{
+    const float nx = (2.0 * (float(coords.x) + 0.5)) / float(warpedTexSize.x) - 1.0;
+    const float ny = 1.0 - (2.0 * (float(coords.y) + 0.5)) / float(warpedTexSize.y);
+    float4 ndc = mul(u_Warp.backward, float4(nx, ny, depth01, 1.0));
+    sourceCoord = int2(0, 0);
+    sourceZ     = 1.0;
+    if (abs(ndc.w) < 1e-8)
+        return false;
+    ndc /= ndc.w;
+    sourceCoord = int2(int(((ndc.x + 1.0) * 0.5) * float(texSize.x)),
+                       int(((1.0 - ndc.y) * 0.5) * float(texSize.y)));
+    sourceZ = ndc.z;
+    return all(sourceCoord >= 0) && all(sourceCoord < texSize);
+}
+
+// Whether the source view contradicts the depth guide of a hole pixel. A surface at the guide's
+// depth would appear in the source where the pixel back-projects; when the source shows a surface
+// behind that point there (Eq. (1), t = t_c), it would have seen the guide's surface, so that
+// surface does not reach the pixel: the guide came from the tip of a thin object or from the
+// occluder's own silhouette. A guide whose back-projection leaves the source cannot be tested and
+// counts as contradicted.
+bool guideContradicted(int2 coords, int2 warpedTexSize, int2 texSize, uint payload)
+{
+    int2  sourceCoord;
+    float sourceZ;
+    if (!projectToSource(coords, warpedTexSize, texSize, decodeDepth01(payload), sourceCoord, sourceZ))
+        return true;
+    return depthViewSeparated(sourceZ, t_Depth.Load(int3(sourceCoord, 0)).r,
+                              pc.depthDisparityThreshold4SamplingColor);
+}
+
+// A candidate guide is the depth of a surface where it borders the hole. The surface may recede
+// behind the occluder, as a rounded head does, so it is tested up to this many steps of t_c
+// (relative view distance) behind that depth.
+static const int kRecedeSteps = 1;
+
+// Whether the source supports a candidate guide that lies behind the row guide. The candidate's
+// point, or the point of its surface receding by up to kRecedeSteps * t_c, must not be
+// contradicted: the source shows it, or a surface in front of it. When an occluder hides it, the
+// source shows what lies behind the occluder just past its edge, in the direction in which nearer
+// points move between the views (that of the row guide's point from the candidate's). A surface
+// that continues behind the occluder appears there at about the candidate's depth (within
+// (kRecedeSteps + 1) * t_c); one that ends before it, as the top of a head does below a curtain,
+// leaves the farther surface there, and the candidate is refused. Where the edge lies beyond the
+// row search's reach or outside the source, the candidate is kept.
+bool candidateSupported(int2 coords, int2 warpedTexSize, int2 texSize, uint candidate, uint payload)
+{
+    const float t = pc.depthDisparityThreshold4SamplingColor;
+    const float d = decodeDepth01(candidate);
+    for (int i = 0; i <= kRecedeSteps; ++i)
+    {
+        // 1 - d is about proportional to 1 / view distance (depth_compare.slang).
+        const float receded = 1.0 - (1.0 - d) / (1.0 + float(i) * t);
+        int2  sourceCoord;
+        float sourceZ;
+        if (!projectToSource(coords, warpedTexSize, texSize, receded, sourceCoord, sourceZ))
+            continue;
+        const float shown = t_Depth.Load(int3(sourceCoord, 0)).r;
+        if (depthViewSeparated(sourceZ, shown, t))
+            continue;
+        if (!depthViewSeparated(shown, sourceZ, t))
+            return true;
+
+        // Hidden behind an occluder: look past its edge.
+        int2  nearCoord;
+        float nearZ;
+        if (!projectToSource(coords, warpedTexSize, texSize, decodeDepth01(payload), nearCoord, nearZ))
+            return true;
+        const float2 delta = float2(nearCoord - sourceCoord);
+        const float  len   = length(delta);
+        if (len < 0.5)
+            return true;
+        const float2 dir   = delta / len;
+        const int    reach = max(texSize.x / kGuideSearchFraction, 1) * kRowSearchScale;
+        for (int step = 1; step <= reach; ++step)
+        {
+            const int2 c = int2(floor(float2(sourceCoord) + 0.5 + dir * float(step)));
+            if (any(c < 0) || any(c >= texSize))
+                return true;
+            const float behind = t_Depth.Load(int3(c, 0)).r;
+            if (depthViewSeparated(behind, sourceZ, t))
+                continue;
+            return !depthViewSeparated(sourceZ, behind, t * float(kRecedeSteps + 1));
+        }
+        return true;
+    }
+    return false;
+}
+
+// Depth guide of a hole pixel that the source view does not contradict. The row guide is kept
+// where the source allows it. Otherwise the candidates are the farther guide of the column search
+// and the depths of the valid pixels that end the run of holes in the four directions (above and
+// below within the reach of the column search, left and right within kRowSearchScale times it);
+// the nearest of them behind the row guide that the source supports (candidateSupported) is
+// taken. A disocclusion can hold more than one surface, such as a head behind a curl of hair and
+// the curtain behind the head. When the source supports no candidate, the column search decides
+// as before.
+uint consistentGuide(int2 coords, int2 warpedTexSize, int2 texSize, uint payload)
+{
+    if (!guideContradicted(coords, warpedTexSize, texSize, payload))
+        return payload;
+    const uint fallback = columnGuide(coords, warpedTexSize, payload);
+    uint candidates[5] = {fallback, payload, payload, payload, payload};
+    const int2 steps[4] = {int2(0, -1), int2(0, 1), int2(-1, 0), int2(1, 0)};
+    for (int side = 0; side < 4; ++side)
+    {
+        const int reach = max((side < 2 ? warpedTexSize.y : warpedTexSize.x) / kGuideSearchFraction, 1) *
+                          (side < 2 ? 1 : kRowSearchScale);
+        for (int step = 1; step <= reach; ++step)
+        {
+            const int2 c = coords + steps[side] * step;
+            if (any(c < 0) || any(c >= warpedTexSize))
+                break;
+            const uint q = payloadLoad(uint(c.y) * uint(warpedTexSize.x) + uint(c.x));
+            if (!isHole(q))
+            {
+                // Sky ends the search without a candidate: its guide is the sky lookup's.
+                if (q < 0x7FFFFFFFu)
+                    candidates[1 + side] = 0x80000000u | q;
+                break;
+            }
+            if (q >= 0xfffffffeu)
+                break;
+        }
+    }
+    uint best = 0xffffffffu;
+    for (int i = 0; i < 5; ++i)
+    {
+        const uint c = candidates[i];
+        if (c > payload && c < best && candidateSupported(coords, warpedTexSize, texSize, c, payload))
+            best = c;
+    }
+    return best != 0xffffffffu ? best : fallback;
+}
+
 // Sky lookup for a hole (supplementary Sec. 1.3, skybox handling): back-projects the target
 // pixel at depth 1 and point-samples the source color. Succeeds only when the homogeneous
 // division is valid, the source index is in bounds and the source pixel is sky.
@@ -291,7 +434,7 @@ void processPixel(uint3 globalId, uint3 localId)
     {
 #if ENABLE_DEPTH_SCANLINE_FILL
         if (pc.occlusionAware != 0u && p < 0xfffffffeu)
-            p = columnGuide(pixelCoords, warpedTexSize, p);
+            p = consistentGuide(pixelCoords, warpedTexSize, texSize, p);
         // A remaining hole stores zero color and its depth guide d unscaled in alpha. This is the
         // level-zero encoding; only coarser pull-push levels use d / 2 + 0.5 for invalid
         // samples. Guides below 0.5 overlap the valid range and are classified as valid by the

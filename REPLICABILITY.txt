@@ -48,9 +48,9 @@ Replicating a result
 
   Expected output (PSNR in dB / FLIP; published values in parentheses):
        Mesh-based warping (1:1 grid)   37.471 (37.334)   0.0189 (0.01862)
-       2x2 depth splatting             37.920 (33.886)   0.0180 (0.02125)
-       Iterative depth (single layer)  37.348 (37.009)   0.0184 (0.01878)
-       Ours                            38.338 (37.686)   0.0176 (0.01819)
+       2x2 depth splatting             37.972 (33.886)   0.0179 (0.02125)
+       Iterative depth (single layer)  37.536 (37.009)   0.0183 (0.01878)
+       Ours                            38.416 (37.686)   0.0176 (0.01819)
        Mesh-based warping (1:2 grid)                                  36.565   0.0201
        Mesh-based warping (1:4 grid)                                  35.521   0.0213
        Mesh-based warping (1:8 grid)                                  34.204   0.0232
@@ -64,16 +64,17 @@ Replicating a result
        Mesh-based warping (collinearity adaptive grid up to 1:8)      37.480   0.0189
        Mesh-based warping (collinearity adaptive grid up to 1:16)     37.479   0.0189
   These are the values of the main branch, which differ from the published ones mostly through
-  two changes made after publication. The first, for all methods, keeps occluder color out of
+  changes made after publication. The first, for all methods, keeps occluder color out of
   the holes (sampleCoarse in assets/shaders/slang/inpaint/push.slang); before it the script gave
   37.357, 33.961, 37.104 and 37.671 dB. The second tests source visibility in the backward pass
   and searches the depth guide of a hole along its column
   (assets/shaders/slang/warp/warp_backward.slang), for every method that uses that pass; it
   raised our method to 38.281 dB, 2x2 depth splatting to 37.868 dB and iterative depth warping
   to 37.333 dB. Since then the pull-push pyramid is read at integer texel indices instead of with
-  a point sampler, whose choice at texel borders differs between GPUs; this gives the values
-  above, the same on every GPU. The tag tvcg-2026 holds the version of the paper; its copy of
-  this file lists
-  the values of that version.
+  a point sampler, whose choice at texel borders differs between GPUs, which gave 37.920,
+  37.348 and 38.338 dB, the same on every GPU. Last, a depth guide that the source view
+  contradicts is replaced by a farther one that the source supports, which gives the values
+  above. The tag tvcg-2026 holds the version of the paper; its copy of this file lists the
+  values of that version.
   The SSIM column is computed by the application and is not comparable with the published
   SSIM values, which were computed from the saved images.
