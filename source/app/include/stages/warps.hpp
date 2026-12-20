@@ -32,6 +32,7 @@ namespace pvw
         std::unique_ptr<DepthScanlineFillPass>   m_ScanlineFill;
         std::unique_ptr<ComputeWarpBackwardPass> m_Backward;
         std::unique_ptr<HoleMaskSnapshotPass>    m_HoleMask;
+        std::unique_ptr<WriteCountSnapshotPass>  m_WriteCount;
         std::unique_ptr<BlitPass>                m_Snapshot;
     };
 

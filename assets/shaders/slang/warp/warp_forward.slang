@@ -10,12 +10,19 @@
 import vsh;
 
 [VshKeyword("ATOMIC_PLAIN_STORE", "bool", "permute", "global")]
+[VshKeyword("WRITE_COUNT", "bool", "permute", "global")]
 void __vsh_meta() {}
 
 // ATOMIC_PLAIN_STORE replaces the atomic minimum with a direct store. Visibility is then not
 // resolved correctly; the variant is the timing reference of supplementary Sec. 5 (Table 4).
 #ifndef ATOMIC_PLAIN_STORE
 #define ATOMIC_PLAIN_STORE 0
+#endif
+
+// WRITE_COUNT also counts the payload updates issued to each target pixel, for the write-count
+// captures of supplementary Sec. 5. Debug view only; the count buffer is cleared to 0 per frame.
+#ifndef WRITE_COUNT
+#define WRITE_COUNT 0
 #endif
 
 static const int kWorkGroupSizeX = 16;
@@ -31,6 +38,9 @@ struct WarpBlock
 
 [[vk::binding(0, 1)]] Texture2D t_Depth;
 [[vk::binding(1, 1)]] RWStructuredBuffer<uint> s_Payload;
+#if WRITE_COUNT
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> s_WriteCount;
+#endif
 
 struct PushConstants
 {
@@ -62,6 +72,9 @@ void writePayload(int2 pixelCoords, uint packedDepth)
     s_Payload[flatIndex] = packedDepth;
 #else
     InterlockedMin(s_Payload[flatIndex], packedDepth);
+#endif
+#if WRITE_COUNT
+    InterlockedAdd(s_WriteCount[flatIndex], 1u);
 #endif
 }
 

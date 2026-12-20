@@ -151,6 +151,7 @@ namespace pvw
         WarpBackward,
         WarpBackwardHoles, // backward-pass output with the disocclusions marked
         PullPushResult,
+        WarpWriteCount, // payload updates issued per target pixel by the forward pass
     };
 
     // One label per IntermediateView, in enum order.
@@ -162,9 +163,10 @@ namespace pvw
         "Warp: backward/raw",
         "Figure: backward + disocclusion",
         "Pull-push: result",
+        "Warp: write count",
     };
     inline constexpr size_t kIntermediateViewCount = std::size(kIntermediateViews);
-    static_assert(kIntermediateViewCount == static_cast<size_t>(IntermediateView::PullPushResult) + 1,
+    static_assert(kIntermediateViewCount == static_cast<size_t>(IntermediateView::WarpWriteCount) + 1,
                   "kIntermediateViews needs one label per IntermediateView value, in enum order");
 
     struct RenderSettings
