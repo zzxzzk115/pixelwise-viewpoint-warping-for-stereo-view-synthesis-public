@@ -726,6 +726,11 @@ namespace pvw
                     if (warpActive && warpDebug.inpainted >= 0)
                         debugColor = m_Core.debugViewPass().addPass(fg, warpDebug.inpainted, extent);
                     break;
+                case IntermediateView::WarpWriteCount:
+                    // Copied without gamma correction, so an 8-bit dump holds the counts.
+                    if (warpActive && warpDebug.writeCount >= 0)
+                        debugColor = warpDebug.writeCount;
+                    break;
                 default:
                     break;
             }

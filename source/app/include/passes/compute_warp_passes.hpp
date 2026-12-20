@@ -19,6 +19,8 @@ namespace pvw
     struct ForwardWarpData
     {
         FrameGraphResource holeDepthPayload {-1};
+        // Payload updates issued per target pixel; created only when the pass counts them.
+        FrameGraphResource writeCount {-1};
     };
 
     struct BackwardWarpData
@@ -75,6 +77,29 @@ namespace pvw
         const ShaderCache& m_Shaders;
     };
 
+    // Copies the write counts of the forward pass into an RGBA8_UNORM texture, min(count, 255)
+    // in every color channel, for the write-count captures of supplementary Sec. 5.
+    class WriteCountSnapshotPass final : public PassBase<WriteCountSnapshotPass>
+    {
+        friend class PassBase<WriteCountSnapshotPass>;
+
+    public:
+        WriteCountSnapshotPass(vrf::RenderDevice& device, const ShaderCache& shaders) :
+            PassBase {device}, m_Shaders {shaders}
+        {}
+
+        [[nodiscard]] FrameGraphResource addPass(FrameGraph&, FrameGraphResource writeCount, vrf::Extent2D);
+
+        struct PipelineDesc
+        {};
+        [[nodiscard]] friend std::size_t hashValue(const PipelineDesc&) { return 0; }
+
+    private:
+        [[nodiscard]] vrf::fg::PassPipeline createPipeline(const PipelineDesc&) const;
+
+        const ShaderCache& m_Shaders;
+    };
+
     // Forward depth projection (Sec. IV-A, supplementary Alg. 1).
     class ComputeWarpForwardPass final : public PassBase<ComputeWarpForwardPass>
     {
@@ -90,7 +115,8 @@ namespace pvw
                                               FrameGraphResource depth,
                                               vrf::Extent2D      warpedExtent,
                                               AtomicVariant      atomicVariant = AtomicVariant::Min,
-                                              SplatKernel        splatKernel   = SplatKernel::Single);
+                                              SplatKernel        splatKernel   = SplatKernel::Single,
+                                              bool               writeCount    = false);
 
         // Push-constant block of the forward pass.
         struct ForwardConstants
@@ -104,11 +130,13 @@ namespace pvw
         struct PipelineDesc
         {
             AtomicVariant atomicVariant {AtomicVariant::Min};
+            bool          writeCount {false};
         };
         [[nodiscard]] friend std::size_t hashValue(const PipelineDesc& d)
         {
             std::size_t h = 0;
             hashCombine(h, static_cast<size_t>(d.atomicVariant));
+            hashCombine(h, d.writeCount);
             return h;
         }
         // addPass binds by name and createPipeline derives the layout from reflection. Both use

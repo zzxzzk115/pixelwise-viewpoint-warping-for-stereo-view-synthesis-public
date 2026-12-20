@@ -22,6 +22,8 @@ namespace pvw
             if (view == IntermediateView::WarpCorrectedDepth &&
                 (s.warp.method == WarpMethod::Graphics || !s.disocclusion.depthFilling || !s.inpaint.depthAware))
                 return "needs compute warping with depth filling and depth-aware inpainting";
+            if (view == IntermediateView::WarpWriteCount && s.warp.method != WarpMethod::Compute)
+                return "needs compute warping";
             return nullptr;
         }
     } // namespace

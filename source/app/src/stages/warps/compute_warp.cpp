@@ -69,6 +69,7 @@ namespace pvw
         m_ScanlineFill   = std::make_unique<DepthScanlineFillPass>(context.device, context.shaders);
         m_Backward       = std::make_unique<ComputeWarpBackwardPass>(context.device, context.shaders);
         m_HoleMask       = std::make_unique<HoleMaskSnapshotPass>(context.device, context.shaders);
+        m_WriteCount     = std::make_unique<WriteCountSnapshotPass>(context.device, context.shaders);
         m_Snapshot       = std::make_unique<BlitPass>(context.device, context.shaders);
     }
 
@@ -79,6 +80,7 @@ namespace pvw
         m_ScanlineFill.reset();
         m_Backward.reset();
         m_HoleMask.reset();
+        m_WriteCount.reset();
         m_Snapshot.reset();
     }
 
@@ -91,6 +93,9 @@ namespace pvw
         warpInfo.viewProjection = ctx.targetProjection * ctx.targetView;
         uploadWarpBlock(ctx.fg, ctx.blackboard, warpInfo, ctx.referenceCamera);
 
+        // The write counter is a shader variant of the forward pass, selected only for its view.
+        const bool writeCount = ctx.debug && ctx.settings.debug.intermediateView == IntermediateView::WarpWriteCount;
+
         const auto forward = m_Iterative ? m_IterativeDepth->addPass(ctx.fg,
                                                                      ctx.blackboard,
                                                                      ctx.reference.depth,
@@ -102,7 +107,10 @@ namespace pvw
                                                               ctx.reference.depth,
                                                               ctx.extent,
                                                               ctx.settings.warp.atomicVariant,
-                                                              ctx.settings.warp.splatKernel);
+                                                              ctx.settings.warp.splatKernel,
+                                                              writeCount);
+        if (writeCount && forward.writeCount >= 0)
+            ctx.debug->writeCount = m_WriteCount->addPass(ctx.fg, forward.writeCount, ctx.extent);
         if (ctx.debug && ctx.settings.disocclusion.depthFilling &&
             ctx.settings.debug.intermediateView == IntermediateView::WarpForwardDepth)
         {

@@ -53,6 +53,7 @@ namespace pvw
             {"warp", IntermediateView::WarpBackward},
             {"warp-holes", IntermediateView::WarpBackwardHoles},
             {"pullpush", IntermediateView::PullPushResult},
+            {"write-count", IntermediateView::WarpWriteCount},
         };
 
         // Argument declarations, grouped like RenderSettings. Optional settings are applied only
@@ -460,7 +461,10 @@ namespace pvw
                       "makes the frame times unusable");
             program.add_argument("--debug-view")
                 .default_value(std::string {"none"})
-                .help("intermediate result panel: none | forward | filled | corrected | warp | warp-holes | pullpush");
+                .help("intermediate result panel: none | forward | filled | corrected | warp | warp-holes | pullpush | "
+                      "write-count. write-count (compute warping) shows the depth updates the forward pass "
+                      "issued to each target pixel, clamped to 255, as gray levels: --dump-view \"Write count\" "
+                      "saves the counts");
         }
 
         void applySession(const argparse::ArgumentParser& program, SessionOptions& s)
