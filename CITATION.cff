@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite the following paper."
+type: software
+title: "Pixel-wise Viewpoint Warping for Stereo View Synthesis"
+authors:
+  - family-names: Zhang
+    given-names: Kexuan
+    orcid: "https://orcid.org/0009-0002-3218-2091"
+repository-code: "https://github.com/zzxzzk115/pixelwise-viewpoint-warping-for-stereo-view-synthesis-public"
+url: "https://zzxzzk115.github.io/pixelwise-viewpoint-warping-project-page/"
+license: MIT
+
+preferred-citation:
+  type: article
+  title: "Pixel-wise Viewpoint Warping for Stereo View Synthesis"
+  authors:
+    - family-names: Zhang
+      given-names: Kexuan
+      orcid: "https://orcid.org/0009-0002-3218-2091"
+    - family-names: Billeter
+      given-names: Markus
+    - family-names: Love
+      given-names: Gordon D.
+    - family-names: dos Anjos
+      given-names: Rafael Kuffner
+  journal: "IEEE Transactions on Visualization and Computer Graphics"
+  year: 2026
+  doi: "10.1109/TVCG.2026.3764782"
